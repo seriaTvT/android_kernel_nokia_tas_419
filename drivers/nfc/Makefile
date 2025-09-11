@@ -19,3 +19,4 @@ obj-$(CONFIG_NFC_S3FWRN5)	+= s3fwrn5/
 obj-$(CONFIG_NFC_ST95HF)	+= st95hf/
 obj-$(CONFIG_NXP_NFC_I2C)	+= sn-nci/
 obj-$(CONFIG_NFC_NQ)            += nq-nci.o
+obj-$(CONFIG_SEC_NFC)   	+= sec_nfc/
