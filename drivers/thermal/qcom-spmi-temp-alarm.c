@@ -353,11 +353,6 @@ static int qpnp_tm_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	ret = devm_request_threaded_irq(&pdev->dev, irq, NULL, qpnp_tm_isr,
-					IRQF_ONESHOT, node->name, chip);
-	if (ret < 0)
-		return ret;
-
 	chip->tz_dev = devm_thermal_zone_of_sensor_register(&pdev->dev, 0, chip,
 							&qpnp_tm_sensor_ops);
 	if (IS_ERR(chip->tz_dev)) {
@@ -365,7 +360,9 @@ static int qpnp_tm_probe(struct platform_device *pdev)
 		return PTR_ERR(chip->tz_dev);
 	}
 
-	return 0;
+	/* The threaded handler consumes tz_dev as soon as the IRQ is live. */
+	return devm_request_threaded_irq(&pdev->dev, irq, NULL, qpnp_tm_isr,
+					 IRQF_ONESHOT, node->name, chip);
 }
 
 static const struct of_device_id qpnp_tm_match_table[] = {

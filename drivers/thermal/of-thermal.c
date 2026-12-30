@@ -83,6 +83,8 @@ struct __thermal_zone {
 	struct thermal_zone_device *tzd;
 	bool default_disable;
 	bool is_wakeable;
+	bool tas_tsens;
+	unsigned long tas_enabled;
 
 	/* trip data */
 	int ntrips;
@@ -433,6 +435,36 @@ static int of_thermal_get_trip_temp(struct thermal_zone_device *tz, int trip,
 	return 0;
 }
 
+/* 118J has independent rising and falling alarms on the same sensor. */
+bool of_tas_tsens(struct thermal_zone_device *tz)
+{
+	struct __thermal_zone *data = tz->devdata;
+
+	return tz->ops->get_trip_type == of_thermal_get_trip_type &&
+		data && data->tas_tsens;
+}
+
+int of_tas_enable_trip(struct thermal_zone_device *tz, int trip, bool enable)
+{
+	struct __thermal_zone *data = tz->devdata;
+	int ret;
+
+	if (!of_tas_tsens(tz) || (unsigned int)trip >= 2)
+		return -EINVAL;
+	mutex_lock(&tz->lock);
+	if (!data->senps || !tz->ops->set_trips) {
+		mutex_unlock(&tz->lock);
+		return -ENODEV;
+	}
+	if (enable)
+		set_bit(trip, &data->tas_enabled);
+	else
+		clear_bit(trip, &data->tas_enabled);
+	ret = of_thermal_set_trips(tz, INT_MIN, INT_MAX);
+	mutex_unlock(&tz->lock);
+	return ret;
+}
+
 static int of_thermal_set_trip_temp(struct thermal_zone_device *tz, int trip,
 				    int temp)
 {
@@ -547,6 +579,17 @@ static int of_thermal_aggregate_trip_types(struct thermal_zone_device *tz,
 			if (!(BIT(type) & trip_type_mask))
 				continue;
 
+			/* Other zones sharing this TSENS still vote normally. */
+			if (data->tas_tsens) {
+				if (!test_bit(trip, &data->tas_enabled))
+					continue;
+				tt = READ_ONCE(data->trips[trip].temperature);
+				if (!trip && tt > temp && tt < max)
+					max = tt;
+				if (trip && tt < temp && tt > min)
+					min = tt;
+				continue;
+			}
 			if (!zone->tzp->tracks_low) {
 				tt = data->trips[trip].temperature;
 				if (tt > temp && tt < max)
@@ -582,6 +625,16 @@ static bool of_thermal_is_trips_triggered(struct thermal_zone_device *tz,
 	last_temp = tz->temperature;
 	for (trip = 0; trip < data->ntrips; trip++) {
 
+		if (data->tas_tsens) {
+			if (!test_bit(trip, &data->tas_enabled))
+				continue;
+			tt = READ_ONCE(data->trips[trip].temperature);
+			if ((!trip && temp >= tt) || (trip && temp <= tt)) {
+				triggered = true;
+				break;
+			}
+			continue;
+		}
 		if (!tz->tzp->tracks_low) {
 			tt = data->trips[trip].temperature;
 			if (temp >= tt && last_temp < tt) {
@@ -651,6 +704,8 @@ static void handle_thermal_trip(struct thermal_zone_device *tz,
 			if (!of_thermal_is_trips_triggered(zone, trip_temp))
 				continue;
 			notify = true;
+			if (data->tas_tsens)
+				sysfs_notify(&zone->device.kobj, NULL, "type");
 			thermal_zone_device_update_temp(zone,
 				THERMAL_EVENT_UNSPECIFIED, trip_temp);
 		}
@@ -1478,6 +1533,8 @@ int __init of_parse_thermal_zones(void)
 
 		/* No hwmon because there might be hwmon drivers registering */
 		tzp->no_hwmon = true;
+		tz->tas_tsens = tz->ntrips == 2 &&
+			of_property_read_bool(child, "nokia,tas-tsens-trips");
 
 		if (!of_property_read_string(child, "thermal-governor",
 						&governor_name))

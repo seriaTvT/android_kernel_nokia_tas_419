@@ -182,7 +182,15 @@ static void thermal_zone_trip_update(struct thermal_zone_device *tz, int trip)
 		else
 			throttle = false;
 
-		instance->target = get_target_state(instance, trend, throttle);
+		/* A single fixed vote has no intermediate steps. The threshold
+		 * and hysteresis above already decide whether it is required.
+		 */
+		if (instance->upper == instance->lower &&
+		    (!strncmp(tz->type, "tas-limit", 9) ||
+		     !strcmp(tz->type, "ibat-high")))
+			instance->target = throttle ? instance->upper : THERMAL_NO_TARGET;
+		else
+			instance->target = get_target_state(instance, trend, throttle);
 		dev_dbg(&instance->cdev->device, "old_target=%d, target=%d\n",
 					old_target, (int)instance->target);
 

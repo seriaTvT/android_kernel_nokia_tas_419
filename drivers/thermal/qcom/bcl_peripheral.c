@@ -418,12 +418,9 @@ static irqreturn_t bcl_handle_ibat(int irq, void *data)
 		(struct bcl_peripheral_data *)data;
 
 	mutex_lock(&perph_data->state_trans_lock);
-	if (!perph_data->irq_enabled) {
-		WARN_ON(1);
-		disable_irq_nosync(irq);
-		perph_data->irq_enabled = false;
+	/* A threaded IRQ may run during registration or after masking. */
+	if (!perph_data->irq_enabled || IS_ERR_OR_NULL(perph_data->tz_dev))
 		goto exit_intr;
-	}
 	mutex_unlock(&perph_data->state_trans_lock);
 	of_thermal_handle_trip(perph_data->tz_dev);
 
@@ -440,12 +437,9 @@ static irqreturn_t bcl_handle_vbat(int irq, void *data)
 		(struct bcl_peripheral_data *)data;
 
 	mutex_lock(&perph_data->state_trans_lock);
-	if (!perph_data->irq_enabled) {
-		WARN_ON(1);
-		disable_irq_nosync(irq);
-		perph_data->irq_enabled = false;
+	/* A threaded IRQ may run during registration or after masking. */
+	if (!perph_data->irq_enabled || IS_ERR_OR_NULL(perph_data->tz_dev))
 		goto exit_intr;
-	}
 	mutex_unlock(&perph_data->state_trans_lock);
 	of_thermal_handle_trip(perph_data->tz_dev);
 
@@ -512,14 +506,17 @@ static int bcl_read_soc(void *data, int *val)
 	union power_supply_propval ret = {0,};
 	int err = 0;
 
-	*val = 100;
 	if (!batt_psy)
 		batt_psy = power_supply_get_by_name("battery");
-	if (batt_psy) {
+	if (!batt_psy)
+		return -EAGAIN;
+	{
 		err = power_supply_get_property(batt_psy,
 				POWER_SUPPLY_PROP_CAPACITY, &ret);
+		if (err == -ENODATA)
+			return -EAGAIN;
 		if (err) {
-			pr_err("battery percentage read error:%d\n",
+			pr_err_ratelimited("battery percentage read error:%d\n",
 				err);
 			return err;
 		}
@@ -540,7 +537,7 @@ static void bcl_evaluate_soc(struct work_struct *work)
 		return;
 
 	mutex_lock(&perph_data->state_trans_lock);
-	if (!perph_data->irq_enabled)
+	if (!perph_data->irq_enabled || IS_ERR_OR_NULL(perph_data->tz_dev))
 		goto eval_exit;
 	if (battery_percentage > perph_data->trip_temp)
 		goto eval_exit;
@@ -587,7 +584,7 @@ static void bcl_fetch_trip(struct platform_device *pdev, const char *int_name,
 	}
 
 	irq_num = platform_get_irq_byname(pdev, int_name);
-	if (irq_num) {
+	if (irq_num > 0) {
 		mutex_lock(&data->state_trans_lock);
 		ret = devm_request_threaded_irq(&pdev->dev,
 				irq_num, NULL, handle,
@@ -626,7 +623,9 @@ static void bcl_probe_soc(struct platform_device *pdev)
 	soc_data->tz_dev = thermal_zone_of_sensor_register(&pdev->dev,
 				BCL_SOC_MONITOR, soc_data, &soc_data->ops);
 	if (IS_ERR(soc_data->tz_dev)) {
-		pr_err("vbat register failed. err:%ld\n",
+		power_supply_unreg_notifier(&bcl_perph->psy_nb);
+		cancel_work_sync(&bcl_perph->soc_eval_work);
+		pr_err("soc register failed. err:%ld\n",
 				PTR_ERR(soc_data->tz_dev));
 		return;
 	}
@@ -711,7 +710,7 @@ static int bcl_remove(struct platform_device *pdev)
 	int i = 0;
 
 	for (; i < BCL_TYPE_MAX; i++) {
-		if (!bcl_perph->param[i].tz_dev)
+		if (IS_ERR_OR_NULL(bcl_perph->param[i].tz_dev))
 			continue;
 		if (i == BCL_SOC_MONITOR) {
 			power_supply_unreg_notifier(&bcl_perph->psy_nb);
@@ -739,7 +738,9 @@ static int bcl_probe(struct platform_device *pdev)
 		return -EINVAL;
 	}
 
-	bcl_get_devicetree_data(pdev);
+	ret = bcl_get_devicetree_data(pdev);
+	if (ret)
+		return ret;
 	bcl_probe_ibat(pdev);
 	bcl_probe_vbat(pdev);
 	bcl_probe_soc(pdev);

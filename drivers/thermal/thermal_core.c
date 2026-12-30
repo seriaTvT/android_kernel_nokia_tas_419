@@ -454,7 +454,7 @@ static void store_temperature(struct thermal_zone_device *tz, int temp)
 			tz->last_temperature, tz->temperature);
 }
 
-static void update_temperature(struct thermal_zone_device *tz)
+static int update_temperature(struct thermal_zone_device *tz)
 {
 	int temp, ret;
 
@@ -464,9 +464,10 @@ static void update_temperature(struct thermal_zone_device *tz)
 			dev_warn(&tz->device,
 				 "failed to read out thermal zone (%d)\n",
 				 ret);
-		return;
+		return ret;
 	}
 	store_temperature(tz, temp);
+	return 0;
 }
 
 static void thermal_zone_device_init(struct thermal_zone_device *tz)
@@ -519,7 +520,15 @@ void thermal_zone_device_update(struct thermal_zone_device *tz,
 		return;
 
 	trace_thermal_device_update(tz, event);
-	update_temperature(tz);
+	/* An unavailable fuel gauge is not a low battery. Preserve existing
+	 * votes and retry rather than acting on THERMAL_TEMP_INVALID.
+	 */
+	if (update_temperature(tz) && tz->tzp && tz->tzp->tracks_low &&
+	    !strcmp(tz->type, "soc")) {
+		thermal_zone_device_set_polling(system_freezable_power_efficient_wq,
+						tz, 1000);
+		return;
+	}
 
 	thermal_zone_set_trips(tz);
 

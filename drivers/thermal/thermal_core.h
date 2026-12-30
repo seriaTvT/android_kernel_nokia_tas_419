@@ -138,6 +138,9 @@ static inline void thermal_gov_low_limits_unregister(void) {}
 
 /* device tree support */
 #ifdef CONFIG_THERMAL_OF
+bool of_tas_tsens(struct thermal_zone_device *tz);
+int of_tas_enable_trip(struct thermal_zone_device *tz, int trip, bool enable);
+
 int of_parse_thermal_zones(void);
 void of_thermal_destroy_zones(void);
 int of_thermal_get_ntrips(struct thermal_zone_device *);

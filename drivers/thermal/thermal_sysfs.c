@@ -111,6 +111,26 @@ mode_store(struct device *dev, struct device_attribute *attr,
 	return count;
 }
 
+static ssize_t tas_trip_store(struct device *dev,
+			      struct device_attribute *attr,
+			      const char *buf, size_t count)
+{
+	struct thermal_zone_device *tz = to_thermal_zone(dev);
+	int trip, ret;
+	bool enable;
+
+	if (sscanf(attr->attr.name, "trip_point_%d_type", &trip) != 1)
+		return -EINVAL;
+	if (sysfs_streq(buf, "enabled"))
+		enable = true;
+	else if (sysfs_streq(buf, "disabled"))
+		enable = false;
+	else
+		return -EINVAL;
+	ret = of_tas_enable_trip(tz, trip, enable);
+	return ret ? ret : count;
+}
+
 static ssize_t
 trip_point_type_show(struct device *dev, struct device_attribute *attr,
 		     char *buf)
@@ -124,6 +144,10 @@ trip_point_type_show(struct device *dev, struct device_attribute *attr,
 
 	if (sscanf(attr->attr.name, "trip_point_%d_type", &trip) != 1)
 		return -EINVAL;
+
+	if (of_tas_tsens(tz))
+		return sprintf(buf, "%s\n", trip ? "configurable_low" :
+			       "configurable_hi");
 
 	result = tz->ops->get_trip_type(tz, trip, &type);
 	if (result)
@@ -644,6 +668,10 @@ static int create_trip_attrs(struct thermal_zone_device *tz, int mask)
 						tz->trip_type_attrs[indx].name;
 		tz->trip_type_attrs[indx].attr.attr.mode = S_IRUGO;
 		tz->trip_type_attrs[indx].attr.show = trip_point_type_show;
+		if (of_tas_tsens(tz)) {
+			tz->trip_type_attrs[indx].attr.attr.mode |= S_IWUSR;
+			tz->trip_type_attrs[indx].attr.store = tas_trip_store;
+		}
 		attrs[indx] = &tz->trip_type_attrs[indx].attr.attr;
 
 		/* create trip temp attribute */
