@@ -1449,12 +1449,31 @@ struct msm_vidc_format_constraint enc_pix_format_constraints[] = {
 
 static u32 get_frame_size_nv12(int plane, u32 height, u32 width)
 {
-	return VENUS_BUFFER_SIZE(COLOR_FMT_NV12, width, height);
+	/* The 118J OMX linear layout includes an in-band metadata tail. */
+	u32 size = VENUS_BUFFER_SIZE(COLOR_FMT_NV12, width, height);
+	u32 stride = VENUS_Y_STRIDE(COLOR_FMT_NV12, width);
+	u32 extra = max_t(u32, VENUS_EXTRADATA_SIZE(width, height),
+			  8 * stride);
+
+	if (!size || size > U32_MAX - ALIGN(extra, 4096))
+		return 0;
+	return size + ALIGN(extra, 4096);
 }
 
 static u32 get_frame_size_nv12_ubwc(int plane, u32 height, u32 width)
 {
-	return VENUS_BUFFER_SIZE(COLOR_FMT_NV12_UBWC, width, height);
+	/* TAS 118J gralloc uses a full frame, not two padded fields.
+	 * Match the stock Venus UBWC layout including its metadata tail.
+	 */
+	u32 size = VENUS_BUFFER_SIZE_USED(COLOR_FMT_NV12_UBWC,
+					  width, height, 0);
+	u32 stride = VENUS_Y_STRIDE(COLOR_FMT_NV12_UBWC, width);
+	u32 extra = max_t(u32, VENUS_EXTRADATA_SIZE(width, height),
+			  64 * stride);
+
+	if (!size || size > U32_MAX - ALIGN(extra, 4096))
+		return 0;
+	return size + ALIGN(extra, 4096);
 }
 
 static u32 get_frame_size_rgba(int plane, u32 height, u32 width)
@@ -1469,7 +1488,15 @@ static u32 get_frame_size_rgba_ubwc(int plane, u32 height, u32 width)
 
 static u32 get_frame_size_nv21(int plane, u32 height, u32 width)
 {
-	return VENUS_BUFFER_SIZE(COLOR_FMT_NV21, width, height);
+	/* The 118J OMX linear layout includes an in-band metadata tail. */
+	u32 size = VENUS_BUFFER_SIZE(COLOR_FMT_NV21, width, height);
+	u32 stride = VENUS_Y_STRIDE(COLOR_FMT_NV21, width);
+	u32 extra = max_t(u32, VENUS_EXTRADATA_SIZE(width, height),
+			  8 * stride);
+
+	if (!size || size > U32_MAX - ALIGN(extra, 4096))
+		return 0;
+	return size + ALIGN(extra, 4096);
 }
 
 static u32 get_frame_size_compressed(int plane, u32 height, u32 width)

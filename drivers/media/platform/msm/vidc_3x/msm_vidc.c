@@ -12,6 +12,8 @@
  * GNU General Public License for more details.
  */
 
+#include <linux/dma-buf.h>
+#include <linux/scatterlist.h>
 #include <linux/sched.h>
 #include <linux/slab.h>
 #include <media/msm_vidc.h>
@@ -444,6 +446,14 @@ int map_and_register_buf(struct msm_vidc_inst *inst, struct v4l2_buffer *b)
 		}
 		mutex_lock(&inst->registeredbufs.lock);
 		temp = get_registered_buf(inst, b, i, &plane);
+		/*
+		 * A known metadata slice does not register a new camera
+		 * frame. Finish its record using the normal shared-fd path.
+		 */
+		if (i == 1 && b->length == 2 &&
+		    inst->session_type == MSM_VIDC_ENCODER &&
+		    b->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE)
+			temp = NULL;
 		if (temp && !is_dynamic_output_buffer_mode(b, inst)) {
 			dprintk(VIDC_DBG,
 				"This memory region has already been prepared\n");
@@ -917,10 +927,40 @@ free_and_unmap:
 }
 EXPORT_SYMBOL(msm_vidc_release_buffers);
 
+/*
+ * TAS camera OMX rotates extradata slices independently of the YUV
+ * buffers. A registered input may return with a new offset in the same
+ * metadata allocation. Resolve only against this input's pinned mapping.
+ */
+static bool tas_venc_extra(struct buffer_info *bi, struct v4l2_plane *p)
+{
+	struct msm_smem *mem;
+	struct sg_table *table;
+	u32 off = p->reserved[1], len = p->length;
+	u64 end = (u64)off + len;
+
+	if (!bi || bi->num_planes != 2 || bi->inactive ||
+	    bi->type != V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE ||
+	    !len || len != bi->size[1] || off % len)
+		return false;
+
+	mem = &bi->smem[1];
+	table = mem->mapping_info.table;
+	if (!mem->dma_buf || !table || !table->sgl || !mem->device_addr ||
+	    !msm_smem_compare_buffers(p->reserved[0], mem->dma_buf) ||
+	    end > ((struct dma_buf *)mem->dma_buf)->size || end > sg_dma_len(table->sgl) ||
+	    mem->device_addr + end > (1ULL << 32))
+		return false;
+
+	p->m.userptr = mem->device_addr + off;
+	return true;
+}
+
 int msm_vidc_qbuf(void *instance, struct v4l2_buffer *b)
 {
 	struct msm_vidc_inst *inst = instance;
-	struct buffer_info *binfo;
+	struct buffer_info *binfo = NULL;
+	bool extra_resolved = false;
 	int plane = 0;
 	int rc = 0;
 	int i;
@@ -953,6 +993,14 @@ int msm_vidc_qbuf(void *instance, struct v4l2_buffer *b)
 			continue;
 		}
 		mutex_lock(&inst->registeredbufs.lock);
+		if (i == 1 && b->length == 2 &&
+		    inst->session_type == MSM_VIDC_ENCODER &&
+		    b->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE &&
+		    tas_venc_extra(binfo, &b->m.planes[i])) {
+			extra_resolved = true;
+			mutex_unlock(&inst->registeredbufs.lock);
+			continue;
+		}
 		binfo = get_registered_buf(inst, b, i, &plane);
 		mutex_unlock(&inst->registeredbufs.lock);
 		if (!binfo) {
@@ -968,7 +1016,16 @@ int msm_vidc_qbuf(void *instance, struct v4l2_buffer *b)
 				&binfo->device_addr[i]);
 	}
 
-	qbuf_cache_operations(inst, binfo);
+	if (extra_resolved) {
+		msm_smem_cache_operations(binfo->smem[0].dma_buf,
+			SMEM_CACHE_CLEAN_INVALIDATE,
+			binfo->buff_off[0], binfo->size[0]);
+		msm_smem_cache_operations(binfo->smem[1].dma_buf,
+			SMEM_CACHE_CLEAN_INVALIDATE,
+			b->m.planes[1].reserved[1], b->m.planes[1].length);
+	} else {
+		qbuf_cache_operations(inst, binfo);
+	}
 
 	if (inst->session_type == MSM_VIDC_DECODER)
 		return msm_vdec_qbuf(instance, b);
