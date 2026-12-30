@@ -942,7 +942,8 @@ static void __exit msm_buf_mngr_exit(void)
 	kfree(msm_buf_mngr_dev);
 }
 
-module_init(msm_buf_mngr_init);
+#include "tas_camera_init.h"
+tas_camera_init(msm_buf_mngr_init);
 module_exit(msm_buf_mngr_exit);
 MODULE_DESCRIPTION("MSM Buffer Manager");
 MODULE_LICENSE("GPL v2");

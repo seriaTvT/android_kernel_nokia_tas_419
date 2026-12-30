@@ -373,6 +373,7 @@ static int cam_smmu_iommu_fault_handler(struct iommu_domain *domain,
 		int flags, void *token)
 {
 	char *cb_name;
+	u32 ready;
 	int idx;
 	int j;
 	struct cam_smmu_work_payload *payload;
@@ -386,12 +387,13 @@ static int cam_smmu_iommu_fault_handler(struct iommu_domain *domain,
 
 	cb_name = (char *)token;
 	/* check whether it is in the table */
-	for (idx = 0; idx < iommu_cb_set.cb_num; idx++) {
+	ready = smp_load_acquire(&iommu_cb_set.cb_init_count);
+	for (idx = 0; idx < ready; idx++) {
 		if (!strcmp(iommu_cb_set.cb_info[idx].name, cb_name))
 			break;
 	}
 
-	if (idx < 0 || idx >= iommu_cb_set.cb_num) {
+	if (idx < 0 || idx >= ready) {
 		pr_err("Error: index is not valid, index = %d, token = %s\n",
 			idx, cb_name);
 		return 0;
@@ -547,8 +549,10 @@ static int cam_smmu_create_add_handle_in_table(char *name,
 	int i;
 	int handle;
 
-	/* create handle and add in the iommu hardware table */
-	for (i = 0; i < iommu_cb_set.cb_num; i++) {
+	/* Deferred SMMU probes leave the tail of the allocated table empty. */
+	u32 ready = smp_load_acquire(&iommu_cb_set.cb_init_count);
+
+	for (i = 0; i < ready; i++) {
 		if (!strcmp(iommu_cb_set.cb_info[i].name, name)) {
 			mutex_lock(&iommu_cb_set.cb_info[i].lock);
 			if (iommu_cb_set.cb_info[i].handle != HANDLE_INIT) {
@@ -577,7 +581,8 @@ static int cam_smmu_create_add_handle_in_table(char *name,
 		}
 	}
 
-	/* if i == iommu_cb_set.cb_num */
+	if (!ready || ready < iommu_cb_set.cb_num)
+		return -EPROBE_DEFER;
 	pr_err("Error: Cannot find name %s or all handle exist!\n",
 			name);
 	cam_smmu_print_table();
@@ -2070,6 +2075,11 @@ static int cam_smmu_setup_cb(struct cam_context_bank_info *cb,
 		return -EINVAL;
 	}
 
+	cb->domain = iommu_get_domain_for_dev(dev);
+	if (IS_ERR_OR_NULL(cb->domain)) {
+		dev_err(dev, "No camera IOMMU domain\n");
+		return cb->domain ? PTR_ERR(cb->domain) : -ENODEV;
+	}
 	cb->dev = dev;
 	/* Reserve 256M if scratch buffer support is desired
 	 * and initialize the scratch mapping structure
@@ -2091,15 +2101,6 @@ static int cam_smmu_setup_cb(struct cam_context_bank_info *cb,
 		cb->va_start = SZ_128K;
 		cb->va_len = VA_SPACE_END - SZ_128M;
 	}
-	/* create a virtual mapping */
-	cb->domain = iommu_get_domain_for_dev(cb->dev);
-	if (IS_ERR(cb->domain)) {
-		pr_err("iommu get domain for dev: %s failed\n",
-			dev_name(cb->dev));
-		rc = -ENODEV;
-		goto end;
-	}
-
 	return 0;
 end:
 	return rc;
@@ -2108,28 +2109,25 @@ end:
 static int cam_smmu_populate_sids(struct device *dev,
 	struct cam_context_bank_info *cb)
 {
-	int i, j, rc = 0;
-	unsigned int cnt = 0, iommu_cells_cnt = 0;
-	const void *property;
+	struct of_phandle_args args;
+	int count, i, rc;
 
-	/* set the name of the context bank */
-	property = of_get_property(dev->of_node, "iommus", &cnt);
-	cnt /= 4;
-	rc = of_property_read_u32_index(dev->of_node, "iommu-cells", 0,
-		&iommu_cells_cnt);
-	if (rc < 0)
-		pr_err("invalid iommu-cells count : %d\n", rc);
-	iommu_cells_cnt++;
-	for (i = 0, j = 0; i < cnt; i = i + iommu_cells_cnt, j++) {
-		rc = of_property_read_u32_index(dev->of_node,
-			"iommus", i + 1, &cb->sids[j]);
-		if (rc < 0)
-			pr_err("misconfiguration, can't fetch SID\n");
+	count = of_count_phandle_with_args(dev->of_node, "iommus",
+					      "#iommu-cells");
+	if (count <= 0 || count > CAM_SMMU_SID_MAX)
+		return -EINVAL;
 
-		pr_err("__debug cnt = %d, cb->name: :%s sid [%d] = %d\n",
-			cnt, cb->name, j, cb->sids[j]);
+	for (i = 0; i < count; i++) {
+		rc = of_parse_phandle_with_args(dev->of_node, "iommus",
+						"#iommu-cells", i, &args);
+		if (rc)
+			return rc;
+		of_node_put(args.np);
+		if (!args.args_count)
+			return -EINVAL;
+		cb->sids[i] = args.args[0];
 	}
-	return rc;
+	return 0;
 }
 
 static int cam_alloc_smmu_context_banks(struct device *dev)
@@ -2207,8 +2205,10 @@ static int cam_populate_smmu_context_banks(struct device *dev,
 
 	/* populate SID's for each cb */
 	rc = cam_smmu_populate_sids(dev, cb);
-	if (rc < 0)
+	if (rc < 0) {
 		pr_err("Error: failed to populate sids : %s\n", cb->name);
+		return rc;
+	}
 
 	/* Check if context bank supports scratch buffers */
 	if (of_property_read_bool(dev->of_node, "qcom,scratch-buf-support"))
@@ -2234,8 +2234,10 @@ static int cam_populate_smmu_context_banks(struct device *dev,
 		CDBG("getting Arm SMMU ctx : %s\n", cb->name);
 
 	rc = cam_smmu_setup_cb(cb, ctx);
-	if (rc < 0)
+	if (rc < 0) {
 		pr_err("Error: failed to setup cb : %s\n", cb->name);
+		return rc;
+	}
 
 	iommu_set_fault_handler(cb->domain,
 			cam_smmu_iommu_fault_handler,
@@ -2247,16 +2249,20 @@ static int cam_populate_smmu_context_banks(struct device *dev,
 			pr_err("Error: SMMU attach failed for %s\n", cb->name);
 	}
 
-	/* increment count to next bank */
-	iommu_cb_set.cb_init_count++;
+	/* Publish the name, domain and handler together after successful setup. */
+	if (rc)
+		return rc;
+	smp_store_release(&iommu_cb_set.cb_init_count, iommu_cb_set.cb_init_count + 1);
 
 	CDBG("X: cb init count :%d\n", iommu_cb_set.cb_init_count);
 	return rc;
 
 cb_init_fail:
-	iommu_cb_set.cb_info = NULL;
+	/* Other context banks may already be in use. */
 	return rc;
 }
+
+static DEFINE_MUTEX(cam_cb_probe_lock);
 
 static int cam_smmu_probe(struct platform_device *pdev)
 {
@@ -2271,18 +2277,22 @@ static int cam_smmu_probe(struct platform_device *pdev)
 		}
 	}
 	if (of_device_is_compatible(dev->of_node, "qcom,msm-cam-smmu-cb")) {
+		mutex_lock(&cam_cb_probe_lock);
 		rc = cam_populate_smmu_context_banks(dev, CAM_ARM_SMMU);
+		mutex_unlock(&cam_cb_probe_lock);
 		if (rc < 0) {
 			pr_err("Error: populating context banks\n");
-			return -ENOMEM;
+			return rc;
 		}
 		return rc;
 	}
 	if (of_device_is_compatible(dev->of_node, "qcom,qsmmu-cam-cb")) {
+		mutex_lock(&cam_cb_probe_lock);
 		rc = cam_populate_smmu_context_banks(dev, CAM_QSMMU);
+		mutex_unlock(&cam_cb_probe_lock);
 		if (rc < 0) {
 			pr_err("Error: populating context banks\n");
-			return -ENOMEM;
+			return rc;
 		}
 		return rc;
 	}

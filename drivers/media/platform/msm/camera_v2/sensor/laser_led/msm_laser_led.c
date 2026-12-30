@@ -619,7 +619,8 @@ static void __exit msm_laser_led_exit_module(void)
 	platform_driver_unregister(&msm_laser_led_platform_driver);
 }
 
-module_init(msm_laser_led_init_module);
+#include "tas_camera_init.h"
+tas_camera_init(msm_laser_led_init_module);
 module_exit(msm_laser_led_exit_module);
 MODULE_DESCRIPTION("MSM IR LED");
 MODULE_LICENSE("GPL v2");

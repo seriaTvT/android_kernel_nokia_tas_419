@@ -258,7 +258,8 @@ static struct msm_flash_table qm215_gpio_flash_table = {
 	},
 };
 
-module_init(qm215_gpio_flash_init_module);
+#include "tas_camera_init.h"
+tas_camera_init(qm215_gpio_flash_init_module);
 module_exit(qm215_gpio_flash_exit_module);
 MODULE_DESCRIPTION("MSM GPIO FLASH");
 MODULE_LICENSE("GPL v2");

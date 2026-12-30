@@ -1387,7 +1387,8 @@ static struct msm_flash_table msm_i2c_flash_table = {
 	},
 };
 
-module_init(msm_flash_init_module);
+#include "tas_camera_init.h"
+tas_camera_init(msm_flash_init_module);
 module_exit(msm_flash_exit_module);
 MODULE_DESCRIPTION("MSM FLASH");
 MODULE_LICENSE("GPL v2");

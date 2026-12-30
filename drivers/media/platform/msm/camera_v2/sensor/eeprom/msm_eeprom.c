@@ -1985,7 +1985,8 @@ static void __exit msm_eeprom_exit_module(void)
 	i2c_del_driver(&msm_eeprom_i2c_driver);
 }
 
-module_init(msm_eeprom_init_module);
+#include "tas_camera_init.h"
+tas_camera_init(msm_eeprom_init_module);
 module_exit(msm_eeprom_exit_module);
 MODULE_DESCRIPTION("MSM EEPROM driver");
 MODULE_LICENSE("GPL v2");

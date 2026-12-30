@@ -654,7 +654,8 @@ static struct msm_ir_cut_table msm_gpio_ir_cut_table = {
 	},
 };
 
-module_init(msm_ir_cut_init_module);
+#include "tas_camera_init.h"
+tas_camera_init(msm_ir_cut_init_module);
 module_exit(msm_ir_cut_exit_module);
 MODULE_DESCRIPTION("MSM IR CUT");
 MODULE_LICENSE("GPL v2");

@@ -669,7 +669,8 @@ static void __exit msm_vfe47_exit_module(void)
 	platform_driver_unregister(&vfe48_driver);
 }
 
-module_init(msm_vfe47_init_module);
+#include "tas_camera_init.h"
+tas_camera_init(msm_vfe47_init_module);
 module_exit(msm_vfe47_exit_module);
 MODULE_DESCRIPTION("MSM VFE48 driver");
 MODULE_LICENSE("GPL v2");

@@ -2236,7 +2236,8 @@ static void __exit msm_cci_exit_module(void)
 	platform_driver_unregister(&cci_driver);
 }
 
-module_init(msm_cci_init_module);
+#include "tas_camera_init.h"
+tas_camera_init(msm_cci_init_module);
 module_exit(msm_cci_exit_module);
 MODULE_DESCRIPTION("MSM CCI driver");
 MODULE_LICENSE("GPL v2");

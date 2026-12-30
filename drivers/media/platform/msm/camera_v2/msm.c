@@ -397,8 +397,7 @@ static inline int __msm_sd_register_subdev(struct v4l2_subdev *sd)
 	return 0;
 
 clean_up:
-	if (sd->devnode)
-		video_unregister_device(sd->devnode);
+	v4l2_device_unregister_subdev(sd);
 	return rc;
 }
 
@@ -423,16 +422,22 @@ static void msm_add_sd_in_position(struct msm_sd_subdev *msm_subdev,
 
 int msm_sd_register(struct msm_sd_subdev *msm_subdev)
 {
+	int rc;
+
 	if (WARN_ON(!msm_subdev))
 		return -EINVAL;
 
 	if (WARN_ON(!msm_v4l2_dev) || WARN_ON(!msm_v4l2_dev->dev))
 		return -EIO;
 
+	rc = __msm_sd_register_subdev(&msm_subdev->sd);
+	if (rc)
+		return rc;
+
 	mutex_lock(&ordered_sd_mtx);
 	msm_add_sd_in_position(msm_subdev, &ordered_sd_list);
 	mutex_unlock(&ordered_sd_mtx);
-	return __msm_sd_register_subdev(&msm_subdev->sd);
+	return 0;
 }
 EXPORT_SYMBOL(msm_sd_register);
 
@@ -1334,6 +1339,13 @@ static int msm_probe(struct platform_device *pdev)
 	static struct dentry *cam_debugfs_root;
 	int rc = 0;
 
+	/* Do not expose a V4L2 device until the camera bus is ready. */
+	rc = cam_ahb_clk_init(pdev);
+	if (rc < 0) {
+		pr_err("%s: failed to register ahb clocks\n", __func__);
+		return rc;
+	}
+
 	msm_v4l2_dev = kzalloc(sizeof(*msm_v4l2_dev),
 		GFP_KERNEL);
 	if (WARN_ON(!msm_v4l2_dev)) {
@@ -1370,7 +1382,7 @@ static int msm_probe(struct platform_device *pdev)
 	if (WARN_ON(rc < 0))
 		goto media_fail;
 
-	if (WARN_ON((rc == media_entity_pads_init(&pvdev->vdev->entity,
+	if (WARN_ON((rc = media_entity_pads_init(&pvdev->vdev->entity,
 			0, NULL)) < 0))
 		goto entity_fail;
 
@@ -1428,12 +1440,6 @@ static int msm_probe(struct platform_device *pdev)
 			pr_warn("NON-FATAL: failed to create logsync debugfs file\n");
 	}
 
-	rc = cam_ahb_clk_init(pdev);
-	if (rc < 0) {
-		pr_err("%s: failed to register ahb clocks\n", __func__);
-		goto v4l2_fail;
-	}
-
 	of_property_read_u32(pdev->dev.of_node,
 		"qcom,gpu-limit", &gpu_limit);
 
@@ -1455,6 +1461,7 @@ video_fail:
 	kfree(pvdev);
 pvdev_fail:
 	kzfree(msm_v4l2_dev);
+	msm_v4l2_dev = NULL;
 probe_end:
 	return rc;
 }
@@ -1484,7 +1491,14 @@ static void __exit msm_exit(void)
 }
 
 
-module_init(msm_init);
+/* Let the bus and deferred clock providers finish before camera clients. */
+late_initcall(msm_init);
+
+bool __init msm_camera_core_ready(void);
+bool __init msm_camera_core_ready(void)
+{
+	return msm_v4l2_dev && msm_v4l2_dev->dev;
+}
 module_exit(msm_exit);
 MODULE_DESCRIPTION("MSM V4L2 Camera");
 MODULE_LICENSE("GPL v2");

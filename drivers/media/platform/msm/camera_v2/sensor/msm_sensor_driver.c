@@ -1496,7 +1496,8 @@ static void __exit msm_sensor_driver_exit(void)
 	i2c_del_driver(&msm_sensor_driver_i2c);
 }
 
-module_init(msm_sensor_driver_init);
+#include "tas_camera_init.h"
+tas_camera_init(msm_sensor_driver_init);
 module_exit(msm_sensor_driver_exit);
 MODULE_DESCRIPTION("msm_sensor_driver");
 MODULE_LICENSE("GPL v2");

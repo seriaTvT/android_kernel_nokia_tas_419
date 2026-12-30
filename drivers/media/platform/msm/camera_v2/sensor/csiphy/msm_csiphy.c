@@ -2434,7 +2434,12 @@ static int csiphy_probe(struct platform_device *pdev)
 	media_entity_pads_init(&new_csiphy_dev->msm_sd.sd.entity, 0, NULL);
 	new_csiphy_dev->msm_sd.sd.entity.group_id = MSM_CAMERA_SUBDEV_CSIPHY;
 	new_csiphy_dev->msm_sd.close_seq = MSM_SD_CLOSE_2ND_CATEGORY | 0x4;
-	msm_sd_register(&new_csiphy_dev->msm_sd);
+	rc = msm_sd_register(&new_csiphy_dev->msm_sd);
+	if (rc < 0) {
+		media_entity_cleanup(&new_csiphy_dev->msm_sd.sd.entity);
+		platform_set_drvdata(pdev, NULL);
+		goto csiphy_no_resource;
+	}
 
 	new_csiphy_dev->csiphy_3phase = 0;
 	new_csiphy_dev->num_irq_registers = 0x8;
@@ -2632,7 +2637,8 @@ static void __exit msm_csiphy_exit_module(void)
 	platform_driver_unregister(&csiphy_driver);
 }
 
-module_init(msm_csiphy_init_module);
+#include "tas_camera_init.h"
+tas_camera_init(msm_csiphy_init_module);
 module_exit(msm_csiphy_exit_module);
 MODULE_DESCRIPTION("MSM CSIPHY driver");
 MODULE_LICENSE("GPL v2");

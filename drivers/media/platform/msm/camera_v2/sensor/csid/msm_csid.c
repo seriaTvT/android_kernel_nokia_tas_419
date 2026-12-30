@@ -1392,7 +1392,8 @@ static void __exit msm_csid_exit_module(void)
 	platform_driver_unregister(&csid_driver);
 }
 
-module_init(msm_csid_init_module);
+#include "tas_camera_init.h"
+tas_camera_init(msm_csid_init_module);
 module_exit(msm_csid_exit_module);
 MODULE_DESCRIPTION("MSM CSID driver");
 MODULE_LICENSE("GPL v2");

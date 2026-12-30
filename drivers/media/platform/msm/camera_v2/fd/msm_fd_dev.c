@@ -1490,7 +1490,8 @@ static void __exit msm_fd_exit_module(void)
 	platform_driver_unregister(&fd_driver);
 }
 
-module_init(msm_fd_init_module);
+#include "tas_camera_init.h"
+tas_camera_init(msm_fd_init_module);
 module_exit(msm_fd_exit_module);
 MODULE_DESCRIPTION("MSM FD driver");
 MODULE_LICENSE("GPL v2");

@@ -2144,6 +2144,7 @@ static struct msm_actuator msm_bivcm_actuator_table = {
 	},
 };
 
-module_init(msm_actuator_init_module);
+#include "tas_camera_init.h"
+tas_camera_init(msm_actuator_init_module);
 MODULE_DESCRIPTION("MSM ACTUATOR");
 MODULE_LICENSE("GPL v2");

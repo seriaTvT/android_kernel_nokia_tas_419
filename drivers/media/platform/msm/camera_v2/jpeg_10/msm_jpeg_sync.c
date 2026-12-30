@@ -1578,6 +1578,10 @@ int __msm_jpeg_init(struct msm_jpeg_device *pgmn_dev)
 	pr_err("%s:%d] Jpeg Device id %d\n", __func__, __LINE__,
 		   pgmn_dev->pdev->id);
 	idx = pgmn_dev->pdev->id;
+	if (idx < 0 || idx >= JPEG_DEV_CNT) {
+		mutex_destroy(&pgmn_dev->lock);
+		return -EINVAL;
+	}
 	pgmn_dev->idx = idx;
 	pgmn_dev->decode_flag = (idx == JPEG_DEC_ID);
 
@@ -1615,7 +1619,7 @@ int __msm_jpeg_init(struct msm_jpeg_device *pgmn_dev)
 err_setup:
 err_smmu:
 	mutex_destroy(&pgmn_dev->lock);
-	return -EFAULT;
+	return rc == -EPROBE_DEFER ? rc : -EFAULT;
 }
 
 int __msm_jpeg_exit(struct msm_jpeg_device *pgmn_dev)

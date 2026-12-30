@@ -4879,7 +4879,8 @@ static int msm_cpp_enable_debugfs(struct cpp_device *cpp_dev)
 	return 0;
 }
 
-module_init(msm_cpp_init_module);
+#include "tas_camera_init.h"
+tas_camera_init(msm_cpp_init_module);
 module_exit(msm_cpp_exit_module);
 MODULE_DESCRIPTION("MSM CPP driver");
 MODULE_LICENSE("GPL v2");

@@ -179,7 +179,8 @@ static void __exit msm_camera_i2c_mux_exit_module(void)
 	platform_driver_unregister(&i2c_mux_driver);
 }
 
-module_init(msm_camera_i2c_mux_init_module);
+#include "tas_camera_init.h"
+tas_camera_init(msm_camera_i2c_mux_init_module);
 module_exit(msm_camera_i2c_mux_exit_module);
 MODULE_DESCRIPTION("MSM Camera I2C mux driver");
 MODULE_LICENSE("GPL v2");

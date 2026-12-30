@@ -454,7 +454,8 @@ static struct msm_ir_led_table msm_default_ir_led_table = {
 	},
 };
 
-module_init(msm_ir_led_init_module);
+#include "tas_camera_init.h"
+tas_camera_init(msm_ir_led_init_module);
 module_exit(msm_ir_led_exit_module);
 MODULE_DESCRIPTION("MSM IR LED");
 MODULE_LICENSE("GPL v2");
