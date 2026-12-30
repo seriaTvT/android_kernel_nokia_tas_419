@@ -1698,6 +1698,15 @@ static int swrm_runtime_suspend(struct device *dev)
 			ret = -EBUSY;
 			goto exit;
 		}
+		/* Preserve the TAS ADSP clock vote while the bus is empty.
+		 * System sleep already accepts -EBUSY for an active port.
+		 */
+		if (current_state != SWR_MSTR_SSR && list_empty(&mstr->devices) &&
+		    of_property_read_bool(dev->of_node, "nokia,keep-empty-swr-active")) {
+			dev_info_once(dev, "TAS: keeping empty SoundWire master active\n");
+			ret = -EBUSY;
+			goto exit;
+		}
 		swrm_clk_pause(swrm);
 		swrm->write(swrm->handle, SWRM_COMP_CFG_ADDR, 0x00);
 		list_for_each_entry(swr_dev, &mstr->devices, dev_list) {

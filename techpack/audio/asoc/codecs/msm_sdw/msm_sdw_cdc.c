@@ -214,13 +214,17 @@ static int msm_int_enable_sdw_cdc_clk(struct msm_sdw_priv *msm_sdw,
 {
 	int ret = 0;
 
+	/*
+	 * msm_disable_int_mclk1() takes cdc_int_mclk1_mutex too. Drain
+	 * pending work before locking. A concurrent register access can
+	 * requeue it, but the worker checks the clock users under the lock.
+	 */
+	cancel_delayed_work_sync(&msm_sdw->disable_int_mclk1_work);
 	mutex_lock(&msm_sdw->cdc_int_mclk1_mutex);
 	dev_dbg(msm_sdw->dev, "%s: enable %d mclk1 ref counter %d\n",
 		__func__, enable, msm_sdw->int_mclk1_rsc_ref);
 	if (enable) {
 		if (msm_sdw->int_mclk1_rsc_ref == 0) {
-			cancel_delayed_work_sync(
-					&msm_sdw->disable_int_mclk1_work);
 			if (msm_sdw->int_mclk1_enabled == false) {
 				msm_sdw->sdw_cdc_core_clk.enable = 1;
 				ret = afe_set_lpass_clock_v2(
@@ -239,7 +243,6 @@ static int msm_int_enable_sdw_cdc_clk(struct msm_sdw_priv *msm_sdw,
 		}
 		msm_sdw->int_mclk1_rsc_ref++;
 	} else {
-		cancel_delayed_work_sync(&msm_sdw->disable_int_mclk1_work);
 		if (msm_sdw->int_mclk1_rsc_ref > 0) {
 			msm_sdw->int_mclk1_rsc_ref--;
 			dev_dbg(msm_sdw->dev,
