@@ -447,6 +447,13 @@ static int tas2560_get_smartamp_status(struct snd_kcontrol *pKcontrol,
 	int param_id = 0;
 	int data = 1;	
 
+	/* The TAS firmware has no active module to query at mixer discovery. */
+	if (!smartamp_get_val(READ_ONCE(smartamp_enable))) {
+		pUcontrol->value.integer.value[0] = 0;
+		pr_info("TAS2560: idle status, no DSP query\n");
+		return 0;
+	}
+
 	param_id = TAS_CALC_PARAM_IDX(TAS_SA_GET_STATUS, 1, CHANNEL0);
 	ret = afe_smartamp_algo_ctrl((u8 *)&user_data, param_id,
 		TAS_GET_PARAM, sizeof(uint32_t), AFE_SMARTAMP_MODULE_RX);

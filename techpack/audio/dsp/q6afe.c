@@ -1125,27 +1125,26 @@ static int32_t afe_callback(struct apr_client_data *data, void *priv)
 			av_dev_drift_afe_cb_handler(data->opcode, data->payload,
 						    data->payload_size);
 		} else {
+#if defined(CONFIG_FIH_SDM630_SDM660_PROJS) && defined(SMART_AMP)
+			/* Dispatch once. Generic speaker protection rejects TAS IDs. */
+			if (payload[1] == AFE_SMARTAMP_MODULE_RX ||
+			    payload[1] == AFE_SMARTAMP_MODULE_TX) {
+				if (smartamp_algo_callback(data->opcode, payload,
+							    data->payload_size)) {
+					/* Complete the wait even when the DSP rejects GET.
+					 * Map malformed replies to ADSP_EBADPARAM (2).
+					 */
+					pr_warn_ratelimited("TAS GET module=%#x status=%u bytes=%u\n",
+							    payload[1], payload[0], data->payload_size);
+					atomic_set(&this_afe.status,
+						   payload[0] && payload[0] <= INT_MAX ? payload[0] : 2);
+					atomic_set(&this_afe.state, 0);
+				}
+			} else
+#endif
 			if (sp_make_afe_callback(data->opcode, data->payload,
 						 data->payload_size))
 				return -EINVAL;
-#if defined(CONFIG_FIH_SDM630_SDM660_PROJS)
-/*FIH-Nokia-TAS2560 added PP-060356*/
-#ifdef SMART_AMP
-			if((payload[1] == AFE_SMARTAMP_MODULE_RX)||(payload[1] == AFE_SMARTAMP_MODULE_TX))
-			{
-				if (smartamp_algo_callback(data->opcode, data->payload,
-						 data->payload_size))
-					return -EINVAL;
-			}
-			else if (sp_make_afe_callback(data->opcode, data->payload,
-						 data->payload_size))
-				return -EINVAL;
-#else
-			if (sp_make_afe_callback(data->opcode, data->payload,
-						 data->payload_size))
-				return -EINVAL;
-#endif
-#endif
 		}
 		if (afe_token_is_valid(data->token))
 			wake_up(&this_afe.wait[data->token]);
@@ -6758,7 +6757,7 @@ static int32_t smartamp_algo_callback(uint32_t opcode, uint32_t *payload,
 				    uint32_t payload_size)
 {
 	struct param_hdr_v3 param_hdr;
-	u32 *data_dest = NULL;
+	u32 header_bytes;
 	u32 *data_start = NULL;
 
 	pr_debug("[Smartamp:%s] ", __func__);
@@ -6767,13 +6766,17 @@ static int32_t smartamp_algo_callback(uint32_t opcode, uint32_t *payload,
 	/* Set command specific details */
 	switch (opcode) {
 	case AFE_PORT_CMDRSP_GET_PARAM_V2:
+		if (payload_size < 4 * sizeof(u32))
+			return -EINVAL;
 		param_hdr.module_id = payload[1];
 		param_hdr.instance_id = INSTANCE_ID_0;
 		param_hdr.param_id = payload[2];
-		param_hdr.param_size = payload[3];
+		param_hdr.param_size = payload[3] & 0xffff;
 		data_start = &payload[4];
 		break;
 	case AFE_PORT_CMDRSP_GET_PARAM_V3:
+		if (payload_size < 5 * sizeof(u32))
+			return -EINVAL;
 		memcpy(&param_hdr, &payload[1], sizeof(struct param_hdr_v3));
 		data_start = &payload[5];
 		break;
@@ -6781,19 +6784,18 @@ static int32_t smartamp_algo_callback(uint32_t opcode, uint32_t *payload,
 		pr_err("TI-SmartPA: %s: Unrecognized command %d\n", __func__, opcode);
 		return -EINVAL;
 	}
-	data_dest = (u32 *) &this_afe.smart_amp_calib_data;
+	header_bytes = (data_start - payload) * sizeof(u32);
+	if (payload[0] || param_hdr.param_size < sizeof(u32) ||
+	    param_hdr.param_size > payload_size - header_bytes ||
+	    param_hdr.param_size > sizeof(this_afe.smart_amp_calib_data.res_cfg))
+		return -EINVAL;
 
-	data_dest[0] = payload[0];
-	memcpy(&data_dest[1], &param_hdr, sizeof(struct param_hdr_v3));
-	memcpy(&data_dest[5], data_start, param_hdr.param_size);
-
-	if (!data_dest[0]) {
-		atomic_set(&this_afe.state, 0);
-	} else {
-		pr_debug("TI-SmartPA: %s: status: %d", __func__, data_dest[0]);
-		atomic_set(&this_afe.state, -1);
-	}
-
+	memset(&this_afe.smart_amp_calib_data, 0,
+	       sizeof(this_afe.smart_amp_calib_data));
+	this_afe.smart_amp_calib_data.pdata = param_hdr;
+	memcpy(&this_afe.smart_amp_calib_data.res_cfg, data_start,
+	       param_hdr.param_size);
+	atomic_set(&this_afe.state, 0);
 	return 0;
 }
 
@@ -6823,7 +6825,7 @@ int afe_smartamp_get_calib_data(struct afe_smartamp_get_calib *calib_resp,
 	param_hdr.module_id = module_id;
 	param_hdr.instance_id = INSTANCE_ID_0;
 	param_hdr.param_id = param_id;
-	param_hdr.param_size = sizeof(struct afe_smartamp_get_calib);
+	param_hdr.param_size = sizeof(calib_resp->res_cfg);
 
 	ret = q6afe_get_params(port, NULL, &param_hdr);
 	if (ret < 0) {
@@ -6832,7 +6834,7 @@ int afe_smartamp_get_calib_data(struct afe_smartamp_get_calib *calib_resp,
 		goto fail_cmd;
 	}
 	memcpy(&calib_resp->res_cfg, &this_afe.smart_amp_calib_data.res_cfg,
-		sizeof(this_afe.calib_data.res_cfg));
+		sizeof(calib_resp->res_cfg));
 	ret = 0;
 fail_cmd:
 	return ret;
@@ -6848,7 +6850,7 @@ int afe_smartamp_set_calib_data(uint32_t param_id,struct afe_smartamp_set_params
 	u32 packed_param_size = 0;
 	u32 single_param_size = 0;
 
-	if (!prot_config) {
+	if (!prot_config || !length || length > sizeof(*prot_config)) {
 		pr_err("TI-SmartPA: %s: Invalid params\n", __func__);
 		return ret;
 	}
@@ -6862,7 +6864,7 @@ int afe_smartamp_set_calib_data(uint32_t param_id,struct afe_smartamp_set_params
 		return ret;
 	}
 	packed_param_size =
-		sizeof(param_hdr) + sizeof(prot_config);
+		sizeof(param_hdr) + length;
 	packed_param_data = kzalloc(packed_param_size, GFP_KERNEL);
 	if (!packed_param_data)
 		return -ENOMEM;
@@ -6884,6 +6886,8 @@ int afe_smartamp_set_calib_data(uint32_t param_id,struct afe_smartamp_set_params
 
 	ret = q6afe_set_params(port, q6audio_get_port_index(port),
 			       NULL, packed_param_data, packed_param_size);
+	pr_info("TAS2560: SET done port=%#x id=%#x size=%u ret=%d\n",
+		port, param_id, packed_param_size, ret);
 done:
 	kfree(packed_param_data);
 	return ret;

@@ -28,6 +28,7 @@
 #define __CHIPSET__ "SDM660 "
 #define MSM_DAILINK_NAME(name) (__CHIPSET__#name)
 
+#include "msm-pcm-voice-v2.h"
 #define DRV_NAME "sdm660-asoc-snd"
 
 #define MSM_INT_DIGITAL_CODEC "msm-dig-codec"
@@ -5463,6 +5464,13 @@ static int msm_asoc_machine_probe(struct platform_device *pdev)
 	int ret = -EINVAL, id;
 	const struct of_device_id *match;
 	const char *usb_c_dt = "qcom,msm-mbhc-usbc-audio-supported";
+
+	/* TAS ACDB requires the PCM voice component on first card bind. */
+	if (of_property_read_bool(pdev->dev.of_node, "nokia,require-voice") &&
+	    !msm_voice_get_probe_status()) {
+		dev_info_once(&pdev->dev, "TAS waiting for PCM voice before card bind\n");
+		return -EPROBE_DEFER;
+	}
 
 	pdata = devm_kzalloc(&pdev->dev,
 			     sizeof(struct msm_asoc_mach_data),

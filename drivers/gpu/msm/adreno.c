@@ -2712,6 +2712,20 @@ static int adreno_prop_gaming_bin(struct kgsl_device *device,
 	return -EINVAL;
 }
 
+/* TAS 118J GSL reads the legacy SDM660 dispatcher timeout during EGL init. */
+#define KGSL_PROP_IB_TIMEOUT 0x21
+
+static int adreno_prop_ib_timeout(struct kgsl_device *device,
+		struct kgsl_device_getproperty *param)
+{
+	unsigned int timeout = READ_ONCE(adreno_drawobj_timeout);
+
+	if (!timeout || param->sizebytes != sizeof(timeout))
+		return -EINVAL;
+
+	return copy_prop(param, &timeout, sizeof(timeout));
+}
+
 static int adreno_prop_u32(struct kgsl_device *device,
 		struct kgsl_device_getproperty *param)
 {
@@ -2751,6 +2765,7 @@ static const struct {
 	{ KGSL_PROP_MIN_ACCESS_LENGTH, adreno_prop_u32 },
 	{ KGSL_PROP_UBWC_MODE, adreno_prop_u32 },
 	{ KGSL_PROP_DEVICE_BITNESS, adreno_prop_u32 },
+	{ KGSL_PROP_IB_TIMEOUT, adreno_prop_ib_timeout },
 	{ KGSL_PROP_SPEED_BIN, adreno_prop_u32 },
 	{ KGSL_PROP_GAMING_BIN, adreno_prop_gaming_bin },
 };

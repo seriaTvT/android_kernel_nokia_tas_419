@@ -760,8 +760,11 @@ static int msm_asoc_pcm_new(struct snd_soc_pcm_runtime *rtd)
 
 static int msm_pcm_voice_probe(struct snd_soc_component *component)
 {
-	snd_soc_add_component_controls(component, msm_voice_controls,
+	int ret = snd_soc_add_component_controls(component, msm_voice_controls,
 					ARRAY_SIZE(msm_voice_controls));
+	if (ret)
+		return ret;
+	pr_info("TAS PCM voice controls registered including CVD Version\n");
 	snd_soc_add_component_controls(component, msm_voice_rec_config_controls,
 				    ARRAY_SIZE(msm_voice_rec_config_controls));
 	return 0;
@@ -812,6 +815,7 @@ static int msm_pcm_probe(struct platform_device *pdev)
 	if (!rc) {
 		pr_debug("%s msm_pcm_voice probe success! \n", __func__);
 		voice_probe_done = 1;
+		pr_info("TAS PCM voice platform ready\n");
 	}
 
 done:
