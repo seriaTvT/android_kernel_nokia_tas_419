@@ -3234,10 +3234,26 @@ cleanup:
 	return rc;
 }
 
+#ifdef CONFIG_FIH_TAISHAN
+/* Both FIH workers reschedule themselves. Drain before losing the supplies
+ * or switching the PMIC to its shutdown configuration.
+ */
+static void tas_stop_periodic_work(struct smb_charger *chg)
+{
+	cancel_delayed_work_sync(&chg->update_batt_info_work);
+	if (chg->fih_lcm_on_off_cur_control)
+		cancel_delayed_work_sync(&chg->lcm_cur_ctrl_work);
+}
+#endif
+
 static int smb2_remove(struct platform_device *pdev)
 {
 	struct smb2 *chip = platform_get_drvdata(pdev);
 	struct smb_charger *chg = &chip->chg;
+
+#ifdef CONFIG_FIH_TAISHAN
+	tas_stop_periodic_work(chg);
+#endif
 
 #if defined(CONFIG_FIH_SDM630_SDM660_PROJS)
 // add for H/L temp charging limit reached UI
@@ -3262,6 +3278,10 @@ static void smb2_shutdown(struct platform_device *pdev)
 {
 	struct smb2 *chip = platform_get_drvdata(pdev);
 	struct smb_charger *chg = &chip->chg;
+
+#ifdef CONFIG_FIH_TAISHAN
+	tas_stop_periodic_work(chg);
+#endif
 
 	/* disable all interrupts */
 	smb2_disable_interrupts(chg);

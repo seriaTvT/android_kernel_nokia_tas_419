@@ -5805,6 +5805,48 @@ out:
 
 }
 
+#ifdef CONFIG_FIH_TAISHAN
+/* One re-detection per observed USB attachment, never a new current vote. */
+static void tas_check_sdp(struct smb_charger *chg)
+{
+	union power_supply_propval v;
+	int rc;
+
+	if (smblib_get_prop_usb_present(chg, &v))
+		goto reset;
+	if (!v.intval) {
+		chg->tas_retried = false;
+		goto reset;
+	}
+	if (chg->tas_retried || chg->pd_active || chg->otg_en ||
+	    chg->pr_swap_in_progress || chg->is_hdc ||
+	    chg->real_charger_type != POWER_SUPPLY_TYPE_USB ||
+	    get_effective_result(chg->usb_icl_votable) != USBIN_500MA ||
+	    get_client_vote(chg->usb_icl_votable, USB_PSY_VOTER) != USBIN_500MA ||
+	    get_effective_result(chg->chg_disable_votable) ||
+	    smblib_get_prop_input_current_settled(chg, &v) || v.intval != USBIN_25MA ||
+	    smblib_get_prop_input_suspend(chg, &v) || v.intval ||
+	    smblib_get_prop_usb_online(chg, &v) || !v.intval ||
+	    smblib_get_prop_system_temp_level(chg, &v) || v.intval ||
+	    smblib_get_prop_batt_health(chg, &v) || v.intval != POWER_SUPPLY_HEALTH_GOOD ||
+	    smblib_get_prop_batt_capacity(chg, &v) || v.intval < 0 || v.intval >= 95 ||
+	    smblib_get_prop_from_bms(chg, POWER_SUPPLY_PROP_CURRENT_NOW, &v) ||
+	    v.intval <= 0 ||
+	    smblib_get_prop_usb_voltage_now(chg, &v) || v.intval < 4500000 ||
+	    v.intval > 5250000)
+		goto reset;
+
+	/* Three consecutive samples from the existing 20 s FIH worker. */
+	if (++chg->tas_low_samples < 3)
+		return;
+	chg->tas_retried = true;
+	rc = smblib_rerun_aicl(chg);
+	pr_info("TAS: SDP stuck at 25mA, AICL recheck rc=%d\n", rc);
+reset:
+	chg->tas_low_samples = 0;
+}
+#endif
+
 #define showInfoDelayms 20000
 static void fih_update_batt_info_work(struct work_struct *work)
 {
@@ -5992,6 +6034,9 @@ static void fih_update_batt_info_work(struct work_struct *work)
 		fih_update_info(chg, capacity, bat_temp);
 
 	dump_status(chg);
+#ifdef CONFIG_FIH_TAISHAN
+	tas_check_sdp(chg);
+#endif
 
 	schedule_delayed_work(
 	&chg->update_batt_info_work,

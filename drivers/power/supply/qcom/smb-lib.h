@@ -394,6 +394,10 @@ struct smb_charger {
 #if defined(CONFIG_FIH_SDM630_SDM660_PROJS)
 	int			fih_update_fun;
 	int			fih_pre_cap;
+#ifdef CONFIG_FIH_TAISHAN
+	u8 tas_low_samples;
+	bool tas_retried;
+#endif
 	int			fih_pre_temp;
 	bool			fih_check_chg_st;
 	int			fih_pre_fv;
