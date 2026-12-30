@@ -395,3 +395,168 @@ module_exit(tsens_tm_deinit);
 
 MODULE_ALIAS("platform:" TSENS_DRIVER_NAME);
 MODULE_LICENSE("GPL v2");
+
+/* 118J thermal-engine expects the original read-only description of units. */
+#if IS_BUILTIN(CONFIG_THERMAL_TSENS) && defined(CONFIG_MODULES)
+#include <linux/fs.h>
+#include <linux/ioctl.h>
+#include <linux/cpufreq.h>
+#include <linux/miscdevice.h>
+#include <linux/uaccess.h>
+
+/* Fixed-size 118J msm_thermal_query ABI, same layout for 32/64-bit. */
+struct tas_plan {
+	u32 size, id, len, index;
+	u32 freq[16];
+};
+#define TAS_CLUSTER_MAX _IOW(0xca, 2, struct tas_plan)
+#define TAS_PLAN _IOR(0xca, 4, struct tas_plan)
+static unsigned int tas_cap[2] = { UINT_MAX, UINT_MAX };
+
+static int tas_adjust(struct notifier_block *nb, unsigned long event, void *arg)
+{
+	struct cpufreq_policy *p = arg;
+
+	if (event == CPUFREQ_INCOMPATIBLE && p->cpu < 8)
+		cpufreq_verify_within_limits(p, 0, READ_ONCE(tas_cap[p->cpu / 4]));
+	return NOTIFY_OK;
+}
+
+static struct notifier_block tas_nb = { .notifier_call = tas_adjust };
+
+static long tas_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+{
+	struct tas_plan q;
+	struct cpufreq_policy *p;
+	struct cpufreq_frequency_table *pos;
+	void __user *user = (void __user *)arg;
+	unsigned int cpu, count = 0;
+	int ret = 0;
+
+	BUILD_BUG_ON(sizeof(q) != 80);
+	if (cmd != TAS_CLUSTER_MAX && cmd != TAS_PLAN)
+		return -ENOTTY;
+	if (copy_from_user(&q, user, sizeof(q)))
+		return -EFAULT;
+	if (q.size != sizeof(q) || q.id >= ARRAY_SIZE(tas_cap))
+		return -EINVAL;
+	cpu = q.id * 4;
+	p = cpufreq_cpu_get(cpu);
+	if (!p)
+		return -ENODEV;
+	down_read(&p->rwsem);
+	if (!p->freq_table || cpumask_bits(p->related_cpus)[0] != (15UL << cpu)) {
+		ret = -ENODEV;
+		goto out;
+	}
+	if (cmd == TAS_CLUSTER_MAX) {
+		/* The 118J setter puts freq_req in the third word. */
+		if (q.len < p->cpuinfo.min_freq) {
+			ret = -EINVAL;
+			goto out;
+		}
+		WRITE_ONCE(tas_cap[q.id], q.len);
+		goto out;
+	}
+	if (q.len && q.index) {
+		ret = -EINVAL;
+		goto out;
+	}
+	memset(q.freq, 0, sizeof(q.freq));
+	cpufreq_for_each_valid_entry(pos, p->freq_table) {
+		if (count >= ARRAY_SIZE(q.freq)) {
+			ret = -EOVERFLOW;
+			goto out;
+		}
+		if (q.len)
+			q.freq[count] = pos->frequency;
+		count++;
+	}
+	q.len = count;
+	if (!count)
+		ret = -EAGAIN;
+out:
+	up_read(&p->rwsem);
+	cpufreq_cpu_put(p);
+	if (ret)
+		return ret;
+	if (cmd == TAS_CLUSTER_MAX) {
+		cpufreq_update_policy(cpu);
+		return 0;
+	}
+	return copy_to_user(user, &q, sizeof(q)) ? -EFAULT : 0;
+}
+
+static const struct file_operations tas_ops = {
+	.owner = THIS_MODULE,
+	.unlocked_ioctl = tas_ioctl,
+	.compat_ioctl = tas_ioctl,
+	.llseek = no_llseek,
+};
+static struct miscdevice tas_query = {
+	.minor = MISC_DYNAMIC_MINOR,
+	.name = "msm_thermal_query",
+	.fops = &tas_ops,
+	.mode = 0600,
+};
+
+static ssize_t cluster_info_show(struct kobject *obj,
+				 struct kobj_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "0:15:1 1:240:1 ");
+}
+static struct kobj_attribute tas_cluster_attr = __ATTR_RO(cluster_info);
+
+static int __init tas_register_clusters(struct kobject *obj)
+{
+	int rc;
+
+	rc = cpufreq_register_notifier(&tas_nb, CPUFREQ_POLICY_NOTIFIER);
+	if (rc)
+		return rc;
+	rc = misc_register(&tas_query);
+	if (!rc) {
+		rc = sysfs_create_file(obj, &tas_cluster_attr.attr);
+		if (!rc)
+			return 0;
+		misc_deregister(&tas_query);
+	}
+	cpufreq_unregister_notifier(&tas_nb, CPUFREQ_POLICY_NOTIFIER);
+	return rc;
+}
+static const char *tas_sensor_info;
+
+static ssize_t sensor_info_show(struct kobject *obj,
+                                struct kobj_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%s\n", tas_sensor_info);
+}
+
+static struct kobj_attribute tas_sensor_attr = __ATTR_RO(sensor_info);
+
+static int __init tas_sensor_info_init(void)
+{
+	struct device_node *np;
+	struct kobject *obj;
+	int rc;
+
+	np = of_find_compatible_node(NULL, NULL, "qcom,sdm660-tsens");
+	if (!np)
+		return 0;
+	rc = of_property_read_string(np, "nokia,thermal-sensor-info",
+				     &tas_sensor_info);
+	of_node_put(np);
+	if (rc || !module_kset)
+		return 0;
+	obj = kobject_create_and_add("msm_thermal", &module_kset->kobj);
+	if (!obj)
+		return -ENOMEM;
+	rc = sysfs_create_file(obj, &tas_sensor_attr.attr);
+	if (rc)
+		kobject_put(obj);
+	else
+		rc = tas_register_clusters(obj);
+	return rc;
+}
+late_initcall(tas_sensor_info_init);
+#endif

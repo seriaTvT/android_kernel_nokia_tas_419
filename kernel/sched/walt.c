@@ -2095,6 +2095,25 @@ void update_task_ravg(struct task_struct *p, struct rq *rq, int event,
 
 	lockdep_assert_held(&rq->lock);
 
+	/*
+	 * Never debit an older sample against the current task or window.
+	 * Leave both baselines intact for the next forward sample.  A
+	 * zero or wrapped interval is invalid for cycle scaling, and
+	 * updating the window alone would split a single accounting event.
+	 */
+	if (unlikely(wallclock < p->ravg.mark_start ||
+		     wallclock < rq->window_start)) {
+		static atomic_t stale_samples = ATOMIC_INIT(0);
+		int n = atomic_inc_return(&stale_samples);
+
+		if (n > 0 && is_power_of_2(n))
+			printk_deferred(KERN_WARNING
+				"WALT stale sample n=%d cpu=%d event=%d now=%llu mark=%llu window=%llu retry=%llu mono=%llu frozen=%d pid=%d irq=%llu\n",
+				n, cpu_of(rq), event, wallclock,
+				p->ravg.mark_start, rq->window_start, sched_ktime_clock(), ktime_get_ns(), READ_ONCE(sched_ktime_suspended), p->pid, irqtime);
+		return;
+	}
+
 	old_window_start = update_window_start(rq, wallclock, event);
 
 	if (!p->ravg.mark_start) {
