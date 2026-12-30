@@ -303,7 +303,7 @@ u64 __cpu_logical_map[NR_CPUS] = { [0 ... NR_CPUS-1] = INVALID_HWID };
 
 void __init __weak init_random_pool(void) { }
 
-#ifdef CONFIG_FIH_TAISHAN
+#if defined(CONFIG_FIH_TAISHAN) && defined(TAS_EARLY_BOOT_TRACE)
 static void __init tas_trace_stage(char stage)
 {
 	void __iomem *console = early_ioremap(TAS_TRACE_CONSOLE, 24);

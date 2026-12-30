@@ -118,7 +118,7 @@ pe_header:
 	 *                                        current RELR displacement
 	 */
 	.macro tas_boot_trace, stage
-#ifdef CONFIG_FIH_TAISHAN
+#if defined(CONFIG_FIH_TAISHAN) && defined(TAS_EARLY_BOOT_TRACE)
 	/* MMU and data caches are off. Preserve the bootloader arguments. */
 	movz	x9, #(TAS_TRACE_CONSOLE & 0xffff)
 	movk	x9, #(TAS_TRACE_CONSOLE >> 16), lsl #16

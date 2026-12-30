@@ -357,15 +357,15 @@ static int wakeup_reason_pm_event(struct notifier_block *notifier,
 	case PM_SUSPEND_PREPARE:
 		/* monotonic time since boot */
 		last_monotime = ktime_get();
-		/* monotonic time since boot including the time spent in suspend */
-		last_stime = ktime_get_boottime();
+		/* Convert the same sample to avoid skew in short sleeps. */
+		last_stime = ktime_mono_to_any(last_monotime, TK_OFFS_BOOT);
 		clear_wakeup_reasons();
 		break;
 	case PM_POST_SUSPEND:
 		/* monotonic time since boot */
 		curr_monotime = ktime_get();
-		/* monotonic time since boot including the time spent in suspend */
-		curr_stime = ktime_get_boottime();
+		/* Convert the same sample to avoid skew in short sleeps. */
+		curr_stime = ktime_mono_to_any(curr_monotime, TK_OFFS_BOOT);
 		print_wakeup_sources();
 		break;
 	default:
