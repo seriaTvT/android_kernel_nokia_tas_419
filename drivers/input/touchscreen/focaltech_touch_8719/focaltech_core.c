@@ -80,7 +80,7 @@ static int gLcmOnOff = 0;
 *****************************************************************************/
 static void fts_release_all_finger(void);
 static int fts_ts_suspend(struct device *dev);
-static int fts_ts_resume(struct device *dev);
+static int fts_ts_resume(struct device *dev, bool panel_on);
 
 
 /*****************************************************************************
@@ -1251,7 +1251,8 @@ static int fb_notifier_callback(struct notifier_block *self,
         fts_data && fts_data->client) {
         blank = evdata->data;
         if (*blank == FB_BLANK_UNBLANK) {
-            fts_ts_resume(&fts_data->client->dev);
+            if (!IS_ENABLED(CONFIG_FIH_TAISHAN))
+                fts_ts_resume(&fts_data->client->dev, false);
             gLcmOnOff = 1;
         }
         else if (*blank == FB_BLANK_POWERDOWN) {
@@ -1292,7 +1293,7 @@ static void fts_ts_late_resume(struct early_suspend *handler)
                                             struct fts_ts_data,
                                             early_suspend);
 
-    fts_ts_resume(&data->client->dev);
+    fts_ts_resume(&data->client->dev, false);
 }
 #endif
 
@@ -1710,6 +1711,16 @@ void fts_tp_lcm_suspend_8719(void)
 	 }
 }
 EXPORT_SYMBOL(fts_tp_lcm_suspend_8719);
+
+void fts_tp_lcm_resume_8719(void)
+{
+	if (tp_probe_success) {
+		fts_ts_resume(&fts_i2c_client_8719->dev, true);
+		gLcmOnOff = 1;
+	}
+}
+EXPORT_SYMBOL(fts_tp_lcm_resume_8719);
+
 /*****************************************************************************
 *  Name: fts_ts_resume
 *  Brief:
@@ -1717,9 +1728,10 @@ EXPORT_SYMBOL(fts_tp_lcm_suspend_8719);
 *  Output:
 *  Return:
 *****************************************************************************/
-static int fts_ts_resume(struct device *dev)
+static int fts_ts_resume(struct device *dev, bool panel_on)
 {
     struct fts_ts_data *ts_data = dev_get_drvdata(dev);
+    bool reset_after_panel_on;
 
     FTS_FUNC_ENTER();
 	if (!ts_data) {
@@ -1727,11 +1739,25 @@ static int fts_ts_resume(struct device *dev)
         return 0;
 	}
 
-    if (!ts_data->suspended) {
+    /* The TAS in-cell controller needs a reset after the display handoff. */
+    reset_after_panel_on = panel_on && ts_data->ic_info.is_incell &&
+                           !gdouble_tap_enable &&
+                           (!ts_data->panel_ready || ts_data->suspended);
+    if (reset_after_panel_on && READ_ONCE(ts_data->fw_loading))
+        return -EBUSY;
+
+    if (!ts_data->suspended && !reset_after_panel_on) {
         FTS_DEBUG("Already in awake state");
         return 0;
     }
 
+    if (reset_after_panel_on) {
+#if FTS_ESDCHECK_EN
+        fts_esdcheck_suspend_8719();
+#endif
+        fts_irq_disable_8719();
+        synchronize_irq(ts_data->irq);
+    }
     fts_release_all_finger();
 
 #if FTS_POWER_SOURCE_CUST_EN
@@ -1741,7 +1767,11 @@ static int fts_ts_resume(struct device *dev)
 #endif
 #endif
 
-    if (!ts_data->ic_info.is_incell) {
+    if (reset_after_panel_on) {
+        fts_reset_proc_8719(1);
+        ts_data->panel_ready = true;
+        dev_info(dev, "FT8719 reset after panel enable\n");
+    } else if (!ts_data->ic_info.is_incell) {
         fts_reset_proc_8719(200);
     }
 
@@ -1754,6 +1784,8 @@ static int fts_ts_resume(struct device *dev)
 #if FTS_GESTURE_EN
     if (fts_gesture_resume_8719(ts_data->client) == 0) {
         ts_data->suspended = false;
+        if (reset_after_panel_on)
+            fts_irq_enable_8719();
         return 0;
     }
 #endif

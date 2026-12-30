@@ -3414,6 +3414,39 @@ static void msm_int_dt_parse_cap_info(struct platform_device *pdev,
 		 MICBIAS_EXT_BYP_CAP : MICBIAS_NO_EXT_BYP_CAP);
 }
 
+static unsigned int msm_int_append_backend_links(struct device_node *node,
+		struct snd_soc_dai_link *dest,
+		const struct snd_soc_dai_link *links, unsigned int count)
+{
+	bool has_cpu_names = of_property_read_bool(node, "asoc-cpu-names");
+	unsigned int added = 0;
+	unsigned int i;
+
+	for (i = 0; i < count; i++) {
+		const struct snd_soc_dai_link *link = &links[i];
+
+		switch (link->id) {
+		case MSM_BACKEND_DAI_QUIN_TDM_RX_0:
+		case MSM_BACKEND_DAI_QUIN_TDM_TX_0:
+		case MSM_BACKEND_DAI_QUINARY_MI2S_RX:
+		case MSM_BACKEND_DAI_QUINARY_MI2S_TX:
+		case MSM_BACKEND_DAI_QUIN_AUXPCM_RX:
+		case MSM_BACKEND_DAI_QUIN_AUXPCM_TX:
+			/* Legacy board DTs can omit the quinary interfaces. */
+			if (has_cpu_names &&
+			    of_property_match_string(node, "asoc-cpu-names",
+						     link->cpu_dai_name) < 0)
+				continue;
+			break;
+		default:
+			break;
+		}
+		dest[added++] = *link;
+	}
+
+	return added;
+}
+
 static struct snd_soc_card *msm_int_populate_sndcard_dailinks(
 						struct device *dev)
 {
@@ -3436,15 +3469,14 @@ static struct snd_soc_card *msm_int_populate_sndcard_dailinks(
 		sizeof(msm_int_compress_capture_dai));
 	len1 += ARRAY_SIZE(msm_int_compress_capture_dai);
 
-	memcpy(dailink + len1, msm_int_be_dai, sizeof(msm_int_be_dai));
-	len1 += ARRAY_SIZE(msm_int_be_dai);
+	len1 += msm_int_append_backend_links(dev->of_node, dailink + len1,
+			msm_int_be_dai, ARRAY_SIZE(msm_int_be_dai));
 
 	if (of_property_read_bool(dev->of_node,
 				  "qcom,mi2s-audio-intf")) {
-		memcpy(dailink + len1,
-		       msm_mi2s_be_dai_links,
-		       sizeof(msm_mi2s_be_dai_links));
-		len1 += ARRAY_SIZE(msm_mi2s_be_dai_links);
+		len1 += msm_int_append_backend_links(dev->of_node, dailink + len1,
+				msm_mi2s_be_dai_links,
+				ARRAY_SIZE(msm_mi2s_be_dai_links));
 	}
 #if defined(CONFIG_FIH_SDM630_SDM660_PROJS)
 	/*Add for nxp tfa9891 or non nxp tfa9891*/
@@ -3499,10 +3531,9 @@ static struct snd_soc_card *msm_int_populate_sndcard_dailinks(
 #endif
 	if (of_property_read_bool(dev->of_node,
 				  "qcom,auxpcm-audio-intf")) {
-		memcpy(dailink + len1,
-		       msm_auxpcm_be_dai_links,
-		       sizeof(msm_auxpcm_be_dai_links));
-		len1 += ARRAY_SIZE(msm_auxpcm_be_dai_links);
+		len1 += msm_int_append_backend_links(dev->of_node, dailink + len1,
+				msm_auxpcm_be_dai_links,
+				ARRAY_SIZE(msm_auxpcm_be_dai_links));
 	}
 	if (of_property_read_bool(dev->of_node, "qcom,wcn-btfm")) {
 		dev_dbg(dev, "%s(): WCN BTFM support present\n",

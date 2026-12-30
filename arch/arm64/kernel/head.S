@@ -44,6 +44,7 @@
 #include <asm/virt.h>
 
 #include "efi-header.S"
+#include "tas-boot-trace.h"
 
 #define __PHYS_OFFSET	(KERNEL_START - TEXT_OFFSET)
 
@@ -116,12 +117,36 @@ pe_header:
 	 *  x24        __primary_switch() .. relocate_kernel()
 	 *                                        current RELR displacement
 	 */
+	.macro tas_boot_trace, stage
+#ifdef CONFIG_FIH_TAISHAN
+	/* MMU and data caches are off. Preserve the bootloader arguments. */
+	movz	x9, #(TAS_TRACE_CONSOLE & 0xffff)
+	movk	x9, #(TAS_TRACE_CONSOLE >> 16), lsl #16
+	movz	w10, #(TAS_TRACE_WORD & 0xffff)
+	movk	w10, #(TAS_TRACE_WORD >> 16), lsl #16
+	str	w10, [x9, #12]
+	movz	w10, #(TAS_TRACE_SUFFIX & 0xffff)
+	movk	w10, #((TAS_TRACE_SUFFIX >> 16) | ((0x30 + \stage) << 8)), lsl #16
+	str	w10, [x9, #16]
+	mov	w10, #10
+	strb	w10, [x9, #20]
+	mov	w10, #TAS_TRACE_LENGTH
+	stp	w10, w10, [x9, #4]
+	movz	w10, #(TAS_TRACE_SIGNATURE & 0xffff)
+	movk	w10, #(TAS_TRACE_SIGNATURE >> 16), lsl #16
+	str	w10, [x9]
+	dsb	sy
+#endif
+	.endm
+
 ENTRY(stext)
+	tas_boot_trace 1
 	bl	preserve_boot_args
 	bl	el2_setup			// Drop to EL1, w0=cpu_boot_mode
 	adrp	x23, __PHYS_OFFSET
 	and	x23, x23, MIN_KIMG_ALIGN - 1	// KASLR offset, defaults to 0
 	bl	set_cpu_boot_mode_flag
+	tas_boot_trace 2
 	bl	__create_page_tables
 	/*
 	 * The following calls CPU setup code, see arch/arm64/mm/proc.S for
@@ -130,6 +155,7 @@ ENTRY(stext)
 	 * the TCR will have been set.
 	 */
 	bl	__cpu_setup			// initialise processor
+	tas_boot_trace 3
 	b	__primary_switch
 ENDPROC(stext)
 

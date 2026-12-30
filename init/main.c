@@ -93,6 +93,9 @@
 #include <linux/rodata_test.h>
 #include <linux/jump_label.h>
 #include <linux/mem_encrypt.h>
+#include <linux/reboot.h>
+#include <linux/kmsg_dump.h>
+#include <linux/workqueue.h>
 
 #include <asm/io.h>
 #include <asm/setup.h>
@@ -897,6 +900,29 @@ static inline void do_trace_initcall_finish(initcall_t fn, int ret)
 }
 #endif /* !TRACEPOINTS_ENABLED */
 
+#ifdef CONFIG_FIH_TAISHAN
+static unsigned int tas_trace_reboot_seconds;
+static initcall_t tas_trace_current_initcall;
+
+static int __init tas_trace_reboot_setup(char *seconds)
+{
+	if (kstrtouint(seconds, 10, &tas_trace_reboot_seconds))
+		tas_trace_reboot_seconds = 0;
+	return 1;
+}
+__setup("tas_trace_reboot=", tas_trace_reboot_setup);
+
+static void tas_trace_reboot(struct work_struct *work)
+{
+	pr_emerg("TAS419: timed warm restart, active initcall %ps\n",
+		 READ_ONCE(tas_trace_current_initcall));
+	kmsg_dump(KMSG_DUMP_EMERG);
+	machine_restart("adb");
+}
+
+static DECLARE_DELAYED_WORK(tas_trace_reboot_work, tas_trace_reboot);
+#endif
+
 int __init_or_module do_one_initcall(initcall_t fn)
 {
 	int count = preempt_count();
@@ -907,6 +933,10 @@ int __init_or_module do_one_initcall(initcall_t fn)
 		return -EPERM;
 
 	do_trace_initcall_start(fn);
+#ifdef CONFIG_FIH_TAISHAN
+	if (tas_trace_reboot_seconds)
+		WRITE_ONCE(tas_trace_current_initcall, fn);
+#endif
 	ret = fn();
 	do_trace_initcall_finish(fn, ret);
 
@@ -995,6 +1025,11 @@ static void __init do_initcalls(void)
  */
 static void __init do_basic_setup(void)
 {
+#ifdef CONFIG_FIH_TAISHAN
+	if (tas_trace_reboot_seconds)
+		schedule_delayed_work(&tas_trace_reboot_work,
+				      msecs_to_jiffies(tas_trace_reboot_seconds * 1000U));
+#endif
 	cpuset_init_smp();
 	shmem_init();
 	driver_init();

@@ -2282,6 +2282,7 @@ void msm_hs_resource_on(struct msm_hs_port *msm_uport)
 	unsigned int data;
 	unsigned long flags;
 
+	msm_hs_disable_flow_control(uport, false);
 	if (msm_uport->rx.flush == FLUSH_SHUTDOWN ||
 	msm_uport->rx.flush == FLUSH_STOP) {
 		msm_hs_write(uport, UART_DM_CR, RESET_RX);
@@ -2290,13 +2291,14 @@ void msm_hs_resource_on(struct msm_hs_port *msm_uport)
 		msm_hs_write(uport, UART_DM_DMEN, data);
 	}
 
-	msm_hs_spsconnect_tx(msm_uport);
 	if (msm_uport->rx.flush == FLUSH_SHUTDOWN) {
 		msm_hs_spsconnect_rx(uport);
 		spin_lock_irqsave(&uport->lock, flags);
 		msm_hs_start_rx_locked(uport);
 		spin_unlock_irqrestore(&uport->lock, flags);
 	}
+	msm_hs_spsconnect_tx(msm_uport);
+	msm_hs_enable_flow_control(uport, false);
 }
 
 /* Request to turn off uart clock once pending TX is flushed */
@@ -2728,7 +2730,12 @@ sps_disconnect_tx:
 unconfig_uart_gpios:
 	msm_hs_unconfig_uart_gpios(uport);
 free_uart_irq:
-	free_irq(uport->irq, msm_uport);
+	if (!msm_uport->wakeup.freed) {
+		irq_set_irq_wake(msm_uport->wakeup.irq, 0);
+		free_irq(msm_uport->wakeup.irq, msm_uport);
+		msm_uport->wakeup.freed = true;
+		msm_uport->wakeup.enabled = false;
+	}
 unvote_exit:
 	msm_hs_resource_unvote(msm_uport);
 	MSM_HS_ERR("%s(): Error return\n", __func__);
@@ -3275,10 +3282,17 @@ static int msm_hs_pm_sys_resume_noirq(struct device *dev)
 static void  msm_serial_hs_rt_init(struct uart_port *uport)
 {
 	struct msm_hs_port *msm_uport = UARTDM_TO_MSM(uport);
+	u32 autosuspend_delay = 100;
+	u32 delay;
+
+	if (!of_property_read_u32(uport->dev->of_node,
+				  "qcom,autosuspend-delay-ms", &delay) &&
+	    delay <= INT_MAX)
+		autosuspend_delay = delay;
 
 	MSM_HS_DBG("%s(): Enabling runtime pm\n", __func__);
 	pm_runtime_set_suspended(uport->dev);
-	pm_runtime_set_autosuspend_delay(uport->dev, 100);
+	pm_runtime_set_autosuspend_delay(uport->dev, autosuspend_delay);
 	pm_runtime_use_autosuspend(uport->dev);
 	mutex_lock(&msm_uport->mtx);
 	msm_uport->pm_state = MSM_HS_PM_SUSPENDED;
@@ -3459,7 +3473,8 @@ static int msm_hs_probe(struct platform_device *pdev)
 			pdata->bam_tx_ep_pipe_index;
 	msm_uport->bam_rx_ep_pipe_index =
 			pdata->bam_rx_ep_pipe_index;
-	msm_uport->wakeup.enabled = true;
+	msm_uport->wakeup.freed = true;
+	msm_uport->wakeup.enabled = false;
 
 	uport->iotype = UPIO_MEM;
 	uport->fifosize = 64;

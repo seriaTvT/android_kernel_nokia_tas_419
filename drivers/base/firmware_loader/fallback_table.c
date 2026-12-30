@@ -6,6 +6,7 @@
 #include <linux/slab.h>
 #include <linux/security.h>
 #include <linux/highmem.h>
+#include <linux/init.h>
 #include <linux/umh.h>
 #include <linux/sysctl.h>
 
@@ -28,6 +29,15 @@ struct firmware_fallback_config fw_fallback_config = {
 	.old_timeout = 60,
 };
 EXPORT_SYMBOL_GPL(fw_fallback_config);
+
+#if defined(CONFIG_FIH_TAISHAN) && !defined(MODULE)
+static int __init tas_firmware_direct_only(char *unused)
+{
+	fw_fallback_config.ignore_sysfs_fallback = 1;
+	return 1;
+}
+__setup("tas_firmware_direct_only", tas_firmware_direct_only);
+#endif
 
 struct ctl_table firmware_config_table[] = {
 	{

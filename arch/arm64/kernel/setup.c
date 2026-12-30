@@ -21,6 +21,7 @@
 #include <linux/export.h>
 #include <linux/kernel.h>
 #include <linux/stddef.h>
+#include <linux/io.h>
 #include <linux/ioport.h>
 #include <linux/delay.h>
 #include <linux/initrd.h>
@@ -63,6 +64,8 @@
 #include <asm/efi.h>
 #include <asm/xen/hypervisor.h>
 #include <asm/mmu_context.h>
+
+#include "tas-boot-trace.h"
 
 #if defined(CONFIG_FIH_SDM630_SDM660_PROJS) && defined(CONFIG_FIH_HWCONFIG)
 #include <fih/swid.h>
@@ -300,6 +303,28 @@ u64 __cpu_logical_map[NR_CPUS] = { [0 ... NR_CPUS-1] = INVALID_HWID };
 
 void __init __weak init_random_pool(void) { }
 
+#ifdef CONFIG_FIH_TAISHAN
+static void __init tas_trace_stage(char stage)
+{
+	void __iomem *console = early_ioremap(TAS_TRACE_CONSOLE, 24);
+
+	if (!console)
+		return;
+
+	writel_relaxed(TAS_TRACE_WORD, console + 12);
+	writel_relaxed(TAS_TRACE_SUFFIX | ((u32)stage << 24), console + 16);
+	writeb_relaxed('\n', console + 20);
+	writel_relaxed(TAS_TRACE_LENGTH, console + 4);
+	writel_relaxed(TAS_TRACE_LENGTH, console + 8);
+	writel(TAS_TRACE_SIGNATURE, console);
+	dsb(sy);
+	early_iounmap(console, 24);
+	pr_info("TAS419:%c\n", stage);
+}
+#else
+static inline void tas_trace_stage(char stage) { }
+#endif
+
 void __init setup_arch(char **cmdline_p)
 {
 	init_mm.start_code = (unsigned long) _text;
@@ -311,8 +336,10 @@ void __init setup_arch(char **cmdline_p)
 
 	early_fixmap_init();
 	early_ioremap_init();
+	tas_trace_stage('4');
 
 	setup_machine_fdt(__fdt_pointer);
+	tas_trace_stage('5');
 
 	/*
 	 * Initialise the static keys early as they may be enabled by the
@@ -339,6 +366,7 @@ void __init setup_arch(char **cmdline_p)
 	arm64_memblock_init();
 
 	paging_init();
+	tas_trace_stage('6');
 
 	acpi_table_upgrade();
 

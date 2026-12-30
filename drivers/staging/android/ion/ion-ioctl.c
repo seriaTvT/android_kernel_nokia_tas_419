@@ -68,7 +68,10 @@ long ion_legacy_cache_ioctl(unsigned int cmd, ion_user_handle_t handle,
 {
 	struct dma_buf *dmabuf;
 	enum dma_data_direction direction;
-	int buffer_fd = fd >= 0 ? fd : handle;
+	const char *stage = "fd";
+	size_t buffer_size = 0;
+	/* Legacy callers can leave fd unset when a handle is provided. */
+	int buffer_fd = handle > 0 ? handle : fd;
 	int ret;
 
 	switch (cmd) {
@@ -86,21 +89,33 @@ long ion_legacy_cache_ioctl(unsigned int cmd, ion_user_handle_t handle,
 	}
 
 	dmabuf = dma_buf_get(buffer_fd);
-	if (IS_ERR(dmabuf))
-		return PTR_ERR(dmabuf);
+	if (IS_ERR(dmabuf)) {
+		ret = PTR_ERR(dmabuf);
+		goto report;
+	}
 
-	if (offset > dmabuf->size || length > dmabuf->size - offset) {
+	buffer_size = dmabuf->size;
+	stage = "range";
+	if (offset > buffer_size || length > buffer_size - offset) {
 		ret = -EINVAL;
 		goto out;
 	}
 
+	stage = "begin";
 	ret = dma_buf_begin_cpu_access_partial(dmabuf, direction, offset,
 					       length);
-	if (!ret)
+	if (!ret) {
+		stage = "end";
 		ret = dma_buf_end_cpu_access_partial(dmabuf, direction, offset,
 						     length);
+	}
 out:
 	dma_buf_put(dmabuf);
+report:
+	if (ret)
+		pr_warn_ratelimited("TAS ION cache: comm=%s pid=%d cmd=%#x stage=%s ret=%d handle=%d fd=%d offset=%u length=%u size=%zu\n",
+				    current->comm, task_pid_nr(current), cmd, stage,
+				    ret, handle, fd, offset, length, buffer_size);
 	return ret;
 }
 

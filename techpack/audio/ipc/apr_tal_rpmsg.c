@@ -134,16 +134,13 @@ struct apr_svc_ch_dev *apr_tal_open(uint32_t clnt, uint32_t dest, uint32_t dl,
 	}
 	apr_ch = &apr_svc_ch[dl][dest][clnt];
 	mutex_lock(&apr_ch->m_lock);
-	if (!apr_ch->handle) {
-		rc = wait_event_timeout(apr_ch->wait,
-			(apr_ch->channel_state == APR_CH_CONNECTED), 5 * HZ);
-
-		if (rc == 0) {
-			pr_err("%s: TIMEOUT for APR_CH_CONNECTED event\n",
-				__func__);
-			rc = -ETIMEDOUT;
-			goto unlock;
-		}
+	if (!apr_ch->handle &&
+	    !wait_event_timeout(apr_ch->wait,
+			       apr_ch->channel_state == APR_CH_CONNECTED,
+			       5 * HZ)) {
+		pr_err("%s: TIMEOUT for APR_CH_CONNECTED event\n", __func__);
+		rc = -ETIMEDOUT;
+		goto unlock;
 	}
 
 	pr_debug("%s: Channel connected, returning handle :%pK\n",

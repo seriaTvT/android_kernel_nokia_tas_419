@@ -4105,6 +4105,7 @@ extern void hlt_tp_lcm_suspend(void);//add by snow
 
 #if defined(CONFIG_TOUCHSCREEN_FT8719)
 extern void fts_tp_lcm_suspend_8719(void);
+extern void fts_tp_lcm_resume_8719(void);
 #endif
 
 #endif
@@ -4160,6 +4161,10 @@ static int mdss_dsi_event_handler(struct mdss_panel_data *pdata,
 		break;
 	case MDSS_EVENT_POST_PANEL_ON:
 		rc = mdss_dsi_post_panel_on(pdata);
+#if defined(CONFIG_TOUCHSCREEN_FT8719)
+		if (!rc && pinfo->panel_id == FIH_FT8719_1080P_VIDEO_PANEL)
+			fts_tp_lcm_resume_8719();
+#endif
 		break;
 	case MDSS_EVENT_PANEL_ON:
 		ctrl_pdata->ctrl_state |= CTRL_STATE_MDP_ACTIVE;

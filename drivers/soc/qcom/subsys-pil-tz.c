@@ -626,8 +626,11 @@ static int pil_init_image_trusted(struct pil_desc *pil,
 		return 0;
 
 	ret = scm_pas_enable_bw();
-	if (ret)
+	if (ret) {
+		dev_err(pil->dev, "PAS %u init image bandwidth vote failed: %d\n",
+			d->pas_id, ret);
 		return ret;
+	}
 
 	mdata_buf = pil->map_fw_mem(mdata_phys, size, map_data);
 	if (!mdata_buf) {
@@ -644,6 +647,9 @@ static int pil_init_image_trusted(struct pil_desc *pil,
 	ret = scm_call2(SCM_SIP_FNID(SCM_SVC_PIL, PAS_INIT_IMAGE_CMD),
 			&desc);
 	scm_ret = desc.ret[0];
+	if (ret || scm_ret)
+		dev_err(pil->dev, "PAS %u init image: scm=%d pas=%d metadata=%zu\n",
+			d->pas_id, ret, (s32)scm_ret, size);
 
 	pil->unmap_fw_mem(mdata_buf, size, map_data);
 	scm_pas_disable_bw();

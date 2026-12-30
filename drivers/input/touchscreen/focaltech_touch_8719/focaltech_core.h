@@ -142,6 +142,7 @@ struct fts_ts_data {
     struct mutex report_mutex;
     int irq;
     bool suspended;
+    bool panel_ready;
     bool fw_loading;
     bool irq_disabled;
     bool power_disabled;
