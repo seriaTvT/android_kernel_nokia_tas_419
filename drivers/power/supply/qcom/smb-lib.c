@@ -3136,13 +3136,14 @@ int smblib_set_prop_sdp_current_max(struct smb_charger *chg,
 #endif
 		rc = smblib_handle_usb_current(chg, val->intval);
 #ifdef CONFIG_FIH_TAISHAN
-		/* DWC3 votes 2 mA on bus suspend. A direct return to 500 mA
-		 * can leave the PM660 at its floor even without a detach.
+		/* DWC3 votes 2 mA on suspend and 100 mA during enumeration.
+		 * Both paths can leave the PM660 stalled after configuration.
 		 */
 		if (!rc && old_ua != val->intval) {
 			chg->tas_low_samples = 0;
 			chg->tas_resume_samples = 0;
-			if (old_ua == 2000 && val->intval == USBIN_500MA &&
+			if ((old_ua == 2000 || old_ua == USBIN_100MA) &&
+			    val->intval == USBIN_500MA &&
 			    chg->real_charger_type == POWER_SUPPLY_TYPE_USB) {
 				chg->tas_retried = false;
 				chg->tas_resume_samples = 6;
@@ -5829,7 +5830,7 @@ out:
 }
 
 #ifdef CONFIG_FIH_TAISHAN
-/* One re-detection per attachment or confirmed bus resume, never a new current vote. */
+/* One re-detection per SDP configuration or resume, no new vote. */
 static void tas_check_sdp(struct smb_charger *chg)
 {
 	bool resumed = chg->tas_resume_samples != 0;
