@@ -804,6 +804,26 @@ static enum power_supply_property smb2_usb_props[] = {
 #endif
 };
 
+/* Both ONLINE callbacks must agree on which supply represents an SDP. */
+static bool smb2_is_pc_port(const struct smb_charger *chg)
+{
+	if (chg->real_charger_type != POWER_SUPPLY_TYPE_USB)
+		return false;
+
+#ifdef CONFIG_FIH_TAISHAN
+	/* A TAS host port can advertise higher Rp while enumerating an SDP.
+	 * Rp alone does not establish a PD contract. Keep the charging
+	 * policy independent of the supply reported to Android.
+	 */
+	if (!chg->pd_active &&
+	    (chg->typec_mode == POWER_SUPPLY_TYPEC_SOURCE_MEDIUM ||
+	     chg->typec_mode == POWER_SUPPLY_TYPEC_SOURCE_HIGH))
+		return true;
+#endif
+	return chg->typec_mode == POWER_SUPPLY_TYPEC_SOURCE_DEFAULT ||
+	       chg->connector_type == POWER_SUPPLY_CONNECTOR_MICRO_USB;
+}
+
 static int smb2_usb_get_prop(struct power_supply *psy,
 		enum power_supply_property psp,
 		union power_supply_propval *val)
@@ -821,17 +841,9 @@ static int smb2_usb_get_prop(struct power_supply *psy,
 		break;
 	case POWER_SUPPLY_PROP_ONLINE:
 		rc = smblib_get_prop_usb_online(chg, val);
-		if (!val->intval)
-			break;
-
-		if (((chg->typec_mode == POWER_SUPPLY_TYPEC_SOURCE_DEFAULT)
-		   || (chg->connector_type == POWER_SUPPLY_CONNECTOR_MICRO_USB))
-		   && (chg->real_charger_type == POWER_SUPPLY_TYPE_USB))
-			val->intval = 0;
-		else
-			val->intval = 1;
-		if (chg->real_charger_type == POWER_SUPPLY_TYPE_UNKNOWN)
-			val->intval = 0;
+		if (!rc && val->intval)
+			val->intval = !smb2_is_pc_port(chg) &&
+				chg->real_charger_type != POWER_SUPPLY_TYPE_UNKNOWN;
 		break;
 	case POWER_SUPPLY_PROP_VOLTAGE_MAX:
 		rc = smblib_get_prop_usb_voltage_max(chg, val);
@@ -1090,15 +1102,8 @@ static int smb2_usb_port_get_prop(struct power_supply *psy,
 		break;
 	case POWER_SUPPLY_PROP_ONLINE:
 		rc = smblib_get_prop_usb_online(chg, val);
-		if (!val->intval)
-			break;
-
-		if (((chg->typec_mode == POWER_SUPPLY_TYPEC_SOURCE_DEFAULT)
-		   || (chg->connector_type == POWER_SUPPLY_CONNECTOR_MICRO_USB))
-			&& (chg->real_charger_type == POWER_SUPPLY_TYPE_USB))
-			val->intval = 1;
-		else
-			val->intval = 0;
+		if (!rc && val->intval)
+			val->intval = smb2_is_pc_port(chg);
 		break;
 	case POWER_SUPPLY_PROP_VOLTAGE_MAX:
 		val->intval = 5000000;
