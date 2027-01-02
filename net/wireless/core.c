@@ -909,6 +909,23 @@ int wiphy_register(struct wiphy *wiphy)
 	}
 
 	rdev->wiphy.registered = true;
+#if defined(CONFIG_FIH_TAISHAN) && defined(CONFIG_PM)
+	/* Keep the station associated during suspend. Without a trigger,
+	 * cfg80211_leave_all() sends a deauth that aborts TAS suspend.
+	 * Userspace can still replace or disable this default via nl80211.
+	 */
+	if (rdev->ops->suspend && wiphy->wowlan &&
+	    (wiphy->wowlan->flags & WIPHY_WOWLAN_ANY) &&
+	    !wiphy->wowlan_config) {
+		wiphy->wowlan_config = kzalloc(sizeof(*wiphy->wowlan_config),
+					      GFP_KERNEL);
+		if (wiphy->wowlan_config) {
+			wiphy->wowlan_config->any = true;
+			if (rdev->ops->set_wakeup)
+				rdev_set_wakeup(rdev, true);
+		}
+	}
+#endif
 	rtnl_unlock();
 
 	res = rfkill_register(rdev->rfkill);
