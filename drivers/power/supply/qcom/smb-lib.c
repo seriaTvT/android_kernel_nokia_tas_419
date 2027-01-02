@@ -898,6 +898,7 @@ static int smblib_get_pulse_cnt(struct smb_charger *chg, int *count)
 }
 
 #define USBIN_25MA	25000
+#define USBIN_50MA	50000
 #define USBIN_100MA	100000
 #define USBIN_150MA	150000
 #define USBIN_500MA	500000
@@ -4069,6 +4070,10 @@ void smblib_usb_plugin_locked(struct smb_charger *chg)
 				!chg->pd_active)
 			pr_err("APSD disabled on vbus rising without PD\n");
 	} else {
+#ifdef CONFIG_FIH_TAISHAN
+		chg->tas_retried = false;
+		chg->tas_low_samples = 0;
+#endif
 		if (chg->fake_usb_insertion) {
 			chg->fake_usb_insertion = false;
 			return;
@@ -5809,6 +5814,7 @@ out:
 /* One re-detection per observed USB attachment, never a new current vote. */
 static void tas_check_sdp(struct smb_charger *chg)
 {
+	int settled;
 	union power_supply_propval v;
 	int rc;
 
@@ -5824,7 +5830,11 @@ static void tas_check_sdp(struct smb_charger *chg)
 	    get_effective_result(chg->usb_icl_votable) != USBIN_500MA ||
 	    get_client_vote(chg->usb_icl_votable, USB_PSY_VOTER) != USBIN_500MA ||
 	    get_effective_result(chg->chg_disable_votable) ||
-	    smblib_get_prop_input_current_settled(chg, &v) || v.intval != USBIN_25MA ||
+	    smblib_get_prop_input_current_settled(chg, &v))
+		goto reset;
+
+	settled = v.intval;
+	if ((settled != USBIN_25MA && settled != USBIN_50MA) ||
 	    smblib_get_prop_input_suspend(chg, &v) || v.intval ||
 	    smblib_get_prop_usb_online(chg, &v) || !v.intval ||
 	    smblib_get_prop_system_temp_level(chg, &v) || v.intval ||
@@ -5832,7 +5842,7 @@ static void tas_check_sdp(struct smb_charger *chg)
 	    smblib_get_prop_batt_capacity(chg, &v) || v.intval < 0 || v.intval >= 95 ||
 	    smblib_get_prop_from_bms(chg, POWER_SUPPLY_PROP_CURRENT_NOW, &v) ||
 	    v.intval <= 0 ||
-	    smblib_get_prop_usb_voltage_now(chg, &v) || v.intval < 4500000 ||
+	    smblib_get_prop_usb_voltage_now(chg, &v) < 0 || v.intval < 4500000 ||
 	    v.intval > 5250000)
 		goto reset;
 
@@ -5840,8 +5850,13 @@ static void tas_check_sdp(struct smb_charger *chg)
 	if (++chg->tas_low_samples < 3)
 		return;
 	chg->tas_retried = true;
-	rc = smblib_rerun_aicl(chg);
-	pr_info("TAS: SDP stuck at 25mA, AICL recheck rc=%d\n", rc);
+	/* The generic vote dance can hit the <=25 mA suspend path here.
+	 * Ask the PM660 to restart its input test with all limits intact.
+	 */
+	rc = smblib_masked_write(chg, CMD_HVDCP_2_REG,
+				 RESTART_AICL_BIT, RESTART_AICL_BIT);
+	pr_info("TAS: SDP settled=%duA vbus=%duV AICL restart rc=%d\n",
+		settled, v.intval, rc);
 reset:
 	chg->tas_low_samples = 0;
 }
@@ -6035,7 +6050,9 @@ static void fih_update_batt_info_work(struct work_struct *work)
 
 	dump_status(chg);
 #ifdef CONFIG_FIH_TAISHAN
+	mutex_lock(&chg->lock);
 	tas_check_sdp(chg);
+	mutex_unlock(&chg->lock);
 #endif
 
 	schedule_delayed_work(
