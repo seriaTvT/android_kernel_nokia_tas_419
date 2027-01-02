@@ -139,3 +139,8 @@ kernel/configs/android-*.cfg
 #Ignoring Android.bp link file
 #
 Android.bp
+
+# Optional TAS build inputs, populated by scripts/build-tas.sh
+/.tas-bakasu/
+/drivers/kernelsu
+!/.github/

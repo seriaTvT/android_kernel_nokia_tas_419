@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0
+source "drivers/kernelsu/Kconfig"
+
+config TAS_DROIDSPACES
+	bool "Expose prefixed cpuset aliases on TAS for Droidspaces"
+	depends on KSU=y && CPUSETS

@@ -1627,6 +1627,20 @@ struct cgroup *cgroup_kn_lock_live(struct kernfs_node *kn, bool drain_offline)
 	return NULL;
 }
 
+/* Android mounts cpuset with noprefix. Keep both names for containers. */
+static bool cgroup_legacy_alias(struct cgroup *cgrp, const struct cftype *cft,
+				char *name)
+{
+	if (!IS_ENABLED(CONFIG_TAS_DROIDSPACES) || !cft->ss ||
+	    !(cgrp->root->flags & CGRP_ROOT_NOPREFIX) ||
+	    (cft->flags & CFTYPE_NO_PREFIX))
+		return false;
+
+	snprintf(name, CGROUP_FILE_NAME_MAX, "%s.%s",
+		 cft->ss->legacy_name, cft->name);
+	return true;
+}
+
 static void cgroup_rm_file(struct cgroup *cgrp, const struct cftype *cft)
 {
 	char name[CGROUP_FILE_NAME_MAX];
@@ -1644,6 +1658,8 @@ static void cgroup_rm_file(struct cgroup *cgrp, const struct cftype *cft)
 		del_timer_sync(&cfile->notify_timer);
 	}
 
+	if (cgroup_legacy_alias(cgrp, cft, name))
+		kernfs_remove_by_name(cgrp->kn, name);
 	kernfs_remove_by_name(cgrp->kn, cgroup_file_name(cgrp, cft, name));
 }
 
@@ -3939,6 +3955,15 @@ static int cgroup_add_file(struct cgroup_subsys_state *css, struct cgroup *cgrp,
 	if (ret) {
 		kernfs_remove(kn);
 		return ret;
+	}
+
+	if (cgroup_legacy_alias(cgrp, cft, name)) {
+		struct kernfs_node *alias = kernfs_create_link(cgrp->kn, name, kn);
+
+		if (IS_ERR(alias)) {
+			kernfs_remove(kn);
+			return PTR_ERR(alias);
+		}
 	}
 
 	if (cft->file_offset) {
