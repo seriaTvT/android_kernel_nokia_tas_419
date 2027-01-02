@@ -3131,7 +3131,24 @@ int smblib_set_prop_sdp_current_max(struct smb_charger *chg,
 	int rc = 0;
 
 	if (!chg->pd_active) {
+#ifdef CONFIG_FIH_TAISHAN
+		int old_ua = get_client_vote(chg->usb_icl_votable, USB_PSY_VOTER);
+#endif
 		rc = smblib_handle_usb_current(chg, val->intval);
+#ifdef CONFIG_FIH_TAISHAN
+		/* DWC3 votes 2 mA on bus suspend. A direct return to 500 mA
+		 * can leave the PM660 at its floor even without a detach.
+		 */
+		if (!rc && old_ua != val->intval) {
+			chg->tas_low_samples = 0;
+			chg->tas_resume_samples = 0;
+			if (old_ua == 2000 && val->intval == USBIN_500MA &&
+			    chg->real_charger_type == POWER_SUPPLY_TYPE_USB) {
+				chg->tas_retried = false;
+				chg->tas_resume_samples = 6;
+			}
+		}
+#endif
 	} else if (chg->system_suspend_supported) {
 		if (val->intval <= USBIN_25MA)
 			rc = vote(chg->usb_icl_votable,
@@ -4072,6 +4089,7 @@ void smblib_usb_plugin_locked(struct smb_charger *chg)
 	} else {
 #ifdef CONFIG_FIH_TAISHAN
 		chg->tas_retried = false;
+		chg->tas_resume_samples = 0;
 		chg->tas_low_samples = 0;
 #endif
 		if (chg->fake_usb_insertion) {
@@ -5811,17 +5829,21 @@ out:
 }
 
 #ifdef CONFIG_FIH_TAISHAN
-/* One re-detection per observed USB attachment, never a new current vote. */
+/* One re-detection per attachment or confirmed bus resume, never a new current vote. */
 static void tas_check_sdp(struct smb_charger *chg)
 {
+	bool resumed = chg->tas_resume_samples != 0;
 	int settled;
 	union power_supply_propval v;
 	int rc;
 
+	if (resumed)
+		chg->tas_resume_samples--;
 	if (smblib_get_prop_usb_present(chg, &v))
 		goto reset;
 	if (!v.intval) {
 		chg->tas_retried = false;
+		chg->tas_resume_samples = 0;
 		goto reset;
 	}
 	if (chg->tas_retried || chg->pd_active || chg->otg_en ||
@@ -5839,7 +5861,11 @@ static void tas_check_sdp(struct smb_charger *chg)
 	    smblib_get_prop_usb_online(chg, &v) || !v.intval ||
 	    smblib_get_prop_system_temp_level(chg, &v) || v.intval ||
 	    smblib_get_prop_batt_health(chg, &v) || v.intval != POWER_SUPPLY_HEALTH_GOOD ||
-	    smblib_get_prop_batt_capacity(chg, &v) || v.intval < 0 || v.intval >= 95 ||
+	    smblib_get_prop_batt_capacity(chg, &v) || v.intval < 0 || v.intval > 100 ||
+	    (v.intval >= 95 && (!resumed ||
+	     smblib_get_prop_batt_charge_type(chg, &v) ||
+	     v.intval != POWER_SUPPLY_CHARGE_TYPE_FAST ||
+	     smblib_get_prop_batt_charge_done(chg, &v) || v.intval)) ||
 	    smblib_get_prop_from_bms(chg, POWER_SUPPLY_PROP_CURRENT_NOW, &v) ||
 	    v.intval <= 0 ||
 	    smblib_get_prop_usb_voltage_now(chg, &v) < 0 || v.intval < 4500000 ||

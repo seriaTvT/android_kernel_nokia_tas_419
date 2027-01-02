@@ -397,6 +397,7 @@ struct smb_charger {
 #ifdef CONFIG_FIH_TAISHAN
 	u8 tas_low_samples;
 	bool tas_retried;
+	u8 tas_resume_samples;
 #endif
 	int			fih_pre_temp;
 	bool			fih_check_chg_st;
