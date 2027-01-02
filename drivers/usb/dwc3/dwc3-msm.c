@@ -294,6 +294,8 @@ struct dwc3_msm {
 	struct regulator	*vbus_reg;
 	int			vbus_retry_count;
 	bool			resume_pending;
+	bool			retain_bus_clocks;
+	bool			bus_clocks_retained;
 	atomic_t                pm_suspended;
 	struct usb_irq		wakeup_irq[USB_MAX_IRQ];
 	struct work_struct	resume_work;
@@ -2589,6 +2591,25 @@ static int dwc3_msm_suspend(struct dwc3_msm *mdwc, bool enable_wakeup)
 		return -EBUSY;
 	}
 
+	/*
+	 * TAS HS gadgets can lose endpoint state across clock gating. Keep
+	 * the controller accessible and use its normal IRQ for bus resume.
+	 * A cable disconnect still takes the full power-collapse path.
+	 */
+	if (mdwc->retain_bus_clocks && enable_wakeup && mdwc->in_device_mode &&
+	    mdwc->drd_state == DRD_STATE_PERIPHERAL_SUSPEND &&
+	    dwc->maximum_speed == USB_SPEED_HIGH) {
+		if (!READ_ONCE(dwc->b_suspend) || !dwc->irq ||
+		    enable_irq_wake(dwc->irq)) {
+			mutex_unlock(&mdwc->suspend_resume_mutex);
+			return -EBUSY;
+		}
+		WRITE_ONCE(mdwc->bus_clocks_retained, true);
+		pm_relax(mdwc->dev);
+		mutex_unlock(&mdwc->suspend_resume_mutex);
+		return 0;
+	}
+
 	ret = dwc3_msm_prepare_suspend(mdwc);
 	if (ret) {
 		mutex_unlock(&mdwc->suspend_resume_mutex);
@@ -2760,6 +2781,16 @@ static int dwc3_msm_resume(struct dwc3_msm *mdwc)
 		set_bit(WAIT_FOR_LPM, &mdwc->inputs);
 
 	mutex_lock(&mdwc->suspend_resume_mutex);
+	if (mdwc->bus_clocks_retained) {
+		pm_stay_awake(mdwc->dev);
+		WRITE_ONCE(mdwc->bus_clocks_retained, false);
+		disable_irq_wake(dwc->irq);
+		if (pm_qos_request_active(&mdwc->pm_qos_req_dma))
+			schedule_delayed_work(&mdwc->perf_vote_work,
+				msecs_to_jiffies(1000 * PM_QOS_SAMPLE_SEC));
+		mutex_unlock(&mdwc->suspend_resume_mutex);
+		return 0;
+	}
 	if (!atomic_read(&dwc->in_lpm)) {
 		dev_dbg(mdwc->dev, "%s: Already resumed\n", __func__);
 		mutex_unlock(&mdwc->suspend_resume_mutex);
@@ -3769,6 +3800,8 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 
 	INIT_LIST_HEAD(&mdwc->req_complete_list);
 	INIT_WORK(&mdwc->resume_work, dwc3_resume_work);
+	mdwc->retain_bus_clocks = of_property_read_bool(node,
+					"qcom,retain-clocks-on-bus-suspend");
 	INIT_WORK(&mdwc->restart_usb_work, dwc3_restart_usb_work);
 	INIT_WORK(&mdwc->vbus_draw_work, dwc3_msm_vbus_draw_work);
 	INIT_DELAYED_WORK(&mdwc->sm_work, dwc3_otg_sm_work);
@@ -4893,7 +4926,9 @@ static int dwc3_msm_pm_suspend(struct device *dev)
 	 * host.
 	 */
 	if (!dwc->ignore_wakeup_src_in_hostmode || !mdwc->in_host_mode) {
-		if (!atomic_read(&dwc->in_lpm)) {
+		if (!atomic_read(&dwc->in_lpm) &&
+		    !(READ_ONCE(mdwc->bus_clocks_retained) &&
+		      READ_ONCE(dwc->b_suspend))) {
 			dev_err(mdwc->dev, "Abort PM suspend!! (USB is outside LPM)\n");
 			return -EBUSY;
 		}
